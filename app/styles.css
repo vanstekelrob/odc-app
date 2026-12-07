@@ -125,7 +125,7 @@ main { padding: 16px 16px calc(var(--nav-h) + var(--safe-b) + 24px); max-width: 
 form { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; font-weight: 600; font-size: .9375rem; }
 label .hint { font-weight: 400; color: var(--muted); font-size: .8125rem; }
-input[type="text"], input[type="password"], input[type="search"], select {
+input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="time"], select {
   width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #CBD5E1; border-radius: 12px; background: #fff;
 }
 input:focus, select:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-soft); }

@@ -4,7 +4,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
-import { esc, icon } from './html.js';
+import { esc, icon, dShort } from './html.js';
 import { DEMO } from './demo.js';
 import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml } from './pages.js';
 
@@ -67,6 +67,7 @@ const must = ({ data, error }) => { if (error) throw error; return data; };
 const fmtDate = (iso) => new Date(iso).toLocaleString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const byName = (a, b) => a.first_name.localeCompare(b.first_name, 'nl') || (a.last_name ?? '').localeCompare(b.last_name ?? '', 'nl');
 const memberById = (id) => state.members.find((m) => m.id === id);
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
 function avatar(m, cls = '') {
   const url = m?.photo_path && state.photoUrls.get(m.photo_path);
@@ -151,17 +152,21 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance] = await Promise.all([
+  const [team, members, prefs, attendance, activities] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
     sb.from('member_prefs').select('home').maybeSingle().then(({ data, error }) => { if (error) console.warn(error); return data; }),
     sb.from('attendance').select('member_id,activiteit_id,status').then(must),
+    sb.from('activities').select('id,soort,titel,datum,tijd,locatie,afgelast,reeks').order('datum').order('tijd').then(must),
   ]);
   state.team = team;
   state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
   state.me = members.find((m) => m.user_id === state.session.user.id && !m.archived_at) ?? null;
+  // De echte agenda vervangt de voorbeeldactiviteiten; wedstrijden blijven voorbeeld tot stap 3.
+  state.demo.activiteiten = activities.map((a) => ({ ...a, tijd: a.tijd?.slice(0, 5) ?? null,
+    start: new Date(`${a.datum}T${a.tijd ?? '23:59'}`).getTime(), reacties: {} }));
   applyAttendance(attendance);
   await loadPhotos();
 }
@@ -291,7 +296,7 @@ function ctx() {
   return {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
-    ui: state.ui, home: state.home, editHome: state.editHome, read: state.read,
+    ui: state.ui, home: state.home, editHome: state.editHome, read: state.read, today: localDate(),
   };
 }
 
@@ -481,6 +486,10 @@ const LOG_TEXT = {
   teruggezet: (a, t) => `${a} zette ${t} terug in het team`,
   profiel_opgeschoond: (a, t, d) => `${a} haalde ${[d.bijnaam && 'de bijnaam', d.foto && 'de foto'].filter(Boolean).join(' en ')} van ${t} weg`,
   wachtwoord_reset: (a, t) => `${a} gaf ${t} een tijdelijk wachtwoord`,
+  activiteit_nieuw: (a, _t, d) => `${a} zette ${d.aantal > 1 ? `${d.aantal}× ` : ''}${d.titel} in de agenda (vanaf ${d.datum})`,
+  activiteit_gewijzigd: (a, _t, d) => `${a} wijzigde ${d.titel} (${d.datum})`,
+  activiteit_afgelast: (a, _t, d) => `${a} gelastte ${d.titel} van ${d.datum} af`,
+  activiteit_terug: (a, _t, d) => `${a} liet ${d.titel} van ${d.datum} toch doorgaan`,
   verwijderd: (a, _t, d) => `${a} verwijderde het account van ${d.naam ?? 'iemand'} definitief`,
 };
 function viewLog() {
@@ -544,6 +553,16 @@ const ACTIONS = {
     if (!p) return;
     p.stemmen[state.me.username] = Number(el.dataset.i);
     render(); toast('Voorbeeld: niet opgeslagen');
+  },
+  // ── Agenda (spelercoach en coach) ──
+  'act-new': () => openActivitySheet(null),
+  'act-edit': (el) => openActivitySheet(state.demo.activiteiten.find((a) => a.id === el.dataset.id)),
+  'act-cancel': async (el) => {
+    const a = state.demo.activiteiten.find((x) => x.id === el.dataset.id);
+    const off = !a.afgelast;
+    if (!confirm(off ? `${a.titel} van ${dShort(a.datum)} afgelasten? Iedereen ziet dat hij niet doorgaat.` : `${a.titel} van ${dShort(a.datum)} toch laten doorgaan?`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('activity_cancel', { p_id: a.id, p_afgelast: off })); return true; });
+    if (ok) { await busy(null, refresh); toast(off ? 'Afgelast' : 'Gaat weer door'); }
   },
   'concept': (el) => toast(`Concept: "${el.textContent.trim()}" wordt later gebouwd`),
   'note-read': (el) => { markRead([el.dataset.id]); location.hash = el.getAttribute('href'); },
@@ -693,6 +712,7 @@ function onInput(e) {
 
 async function onChange(e) {
   const el = e.target;
+  if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
   if (el.dataset.change !== 'photo' || !el.files?.[0]) return;
   const ok = await busy(null, async () => { await uploadMyPhoto(el.files[0]); return true; });
   el.value = '';
@@ -708,6 +728,7 @@ async function onSubmit(e) {
   if (kind === 'signup') return signup(form);
   if (kind === 'force-password' || kind === 'password') return changePassword(form);
   if (kind === 'profile') return saveProfile(form);
+  if (kind === 'activity') return saveActivity(form);
 }
 
 async function login(form) {
@@ -750,6 +771,53 @@ async function signup(form) {
   if (photo instanceof File && photo.size) state.pendingPhoto = photo;
   const { error } = await sb.auth.signInWithPassword({ email: `${username}@${EMAIL_DOMAIN}`, password });
   if (error) { state.authView = 'login'; renderAuth(); toast('Account gemaakt. Log nu in.'); }
+}
+
+// ── Agenda: formulier in het onderblad ──
+function openActivitySheet(a) {
+  const acts = state.demo.activiteiten;
+  // Nieuw: neem de plek en tijd van de laatste training over (niets verzinnen: leeg als er nog geen is).
+  const lastTr = acts.filter((x) => x.soort === 'training').at(-1);
+  const v = a ?? { soort: 'training', titel: 'Training', datum: '', tijd: lastTr?.tijd ?? '', locatie: lastTr?.locatie ?? '' };
+  const opt = (val, label) => `<option value="${val}"${v.soort === val ? ' selected' : ''}>${label}</option>`;
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>${a ? 'Activiteit wijzigen' : 'Activiteit toevoegen'}</h2>
+      ${a?.reeks ? '<div class="muted small">Je wijzigt alleen deze ene, niet de hele reeks.</div>' : ''}</div></div>
+    <form data-form="activity" novalidate${a ? ` data-id="${esc(a.id)}"` : ''}>
+      <label>Soort <select name="soort">${opt('training', 'Training')}${opt('overig', 'Overig')}</select></label>
+      <label>Titel <input type="text" name="titel" value="${esc(v.titel)}" required maxlength="60"></label>
+      <div class="field-row">
+        <label>Datum <input type="date" name="datum" value="${esc(v.datum)}" min="${localDate()}" required></label>
+        <label>Tijd <span class="hint">Optioneel</span><input type="time" name="tijd" value="${esc(v.tijd ?? '')}"></label>
+      </div>
+      <label>Locatie <span class="hint">Optioneel</span><input type="text" name="locatie" value="${esc(v.locatie ?? '')}" maxlength="80"></label>
+      ${a ? '' : `<label class="check"><input type="checkbox" name="herhalen" data-change="repeat">Elke week herhalen</label>
+      <label data-repeat hidden>Tot en met <input type="date" name="tot" min="${localDate()}"></label>`}
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">${a ? 'Opslaan' : 'Toevoegen'}</button>
+    </form>
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+
+async function saveActivity(form) {
+  const f = new FormData(form);
+  const v = (k) => String(f.get(k) ?? '').trim();
+  const id = form.dataset.id;
+  const tot = f.get('herhalen') ? v('tot') : '';
+  if (!v('titel')) return formError(form, 'Vul een titel in.');
+  if (!v('datum')) return formError(form, 'Kies een datum.');
+  if (f.get('herhalen') && !tot) return formError(form, 'Kies tot wanneer de activiteit elke week is.');
+  if (tot && tot < v('datum')) return formError(form, 'De einddatum ligt voor de eerste datum.');
+  formError(form);
+  const args = { p_soort: v('soort'), p_titel: v('titel'), p_datum: v('datum'), p_tijd: v('tijd') || null, p_locatie: v('locatie') || null };
+  const n = await busy(form.querySelector('[type=submit]'), async () => (id
+    ? (must(await sb.rpc('activity_update', { p_id: id, ...args })), 1)
+    : must(await sb.rpc('activity_add', { ...args, p_tot: tot || null }))));
+  if (n === undefined) return;
+  sheet.close();
+  await busy(null, refresh);
+  toast(id ? 'Opgeslagen' : n > 1 ? `${n} activiteiten toegevoegd` : 'Toegevoegd');
 }
 
 async function saveProfile(form) {

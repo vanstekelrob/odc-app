@@ -51,6 +51,8 @@ const empty = (txt, ic = 'news') => `<div class="card empty">${icon(ic)}<p>${esc
 const h2 = (txt, extra = '') => `<h2 class="list-title">${esc(txt)}${extra}</h2>`;
 const coachBar = (c, labels) => (c.canEdit
   ? `<div class="coachbar"><span class="kicker-dark">Spelercoach / coach</span><div class="btn-row start">${labels.map((l) => `<button class="btn ghost sm" data-action="concept">${esc(l)}</button>`).join('')}</div></div>` : '');
+// Echte knoppen voor spelercoach en coach (coachBar hierboven toont nog niet-gebouwde knoppen als concept).
+const editBar = (c, buttons) => (c.canEdit ? `<div class="coachbar"><span class="kicker-dark">Spelercoach / coach</span><div class="btn-row start">${buttons}</div></div>` : '');
 const chips = (key, cur, opts) => `<div class="chips">${opts.map(([v, l]) => `<button aria-pressed="${cur === v}" data-action="ui" data-k="${key}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
 const tabs = (base, cur, opts) => `<nav class="tabs" aria-label="Onderdelen">${opts.map(([v, l]) => `<a href="#/${base}${v ? `/${v}` : ''}"${cur === v ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`;
 const statusBadge = (r) => (r === 'ja' ? badge('blue', 'Aanwezig') : r === 'nee' ? badge('red', 'Afwezig') : badge('grey', 'Geen reactie'));
@@ -368,7 +370,11 @@ function pageSeizoen(c, tab = '') {
 
 // ═════════ AGENDA ═════════
 const findAct = (c, id) => S.agenda(c.D).find((a) => a.id === id);
-const upcoming = (c) => S.agenda(c.D).filter((a) => a.datum >= c.D.vandaag);
+// Echte activiteiten (met start) gaan op de echte datum, voorbeeldwedstrijden op de vaste voorbeelddatum.
+const dayRef = (c, a) => (a.start ? c.today : c.D.vandaag);
+const upcoming = (c) => S.agenda(c.D).filter((a) => !a.afgelast && a.datum >= dayRef(c, a));
+// Reageren en wijzigen kan tot het begin (de database controleert dat ook).
+const isOpen = (c, a) => !a.afgelast && (a.start ? Date.now() < a.start : a.datum >= c.D.vandaag);
 const actHref = (a) => (a.soort === 'wedstrijd' ? `wedstrijd/${a.id}/aanwezig` : `activiteit/${a.id}`);
 const SOORT = { wedstrijd: 'Wedstrijd', training: 'Training', overig: 'Overig' };
 
@@ -377,8 +383,8 @@ function actRow(c, a, tag = 'div') {
   return `<${tag} class="row${tag === 'div' ? ' static' : ''}"${tag === 'a' ? ` href="#/${actHref(a)}"` : ''}>
     <span class="dateblk${a.soort === 'wedstrijd' ? ' next' : ''}"><b>${dDay(a.datum)}</b><span>${esc(dMon(a.datum))}</span></span>
     <span class="grow"><span class="name">${esc(a.titel)}</span><span class="muted small">${[a.titel === SOORT[a.soort] ? '' : SOORT[a.soort], a.tijd, a.locatie ?? 'locatie volgt'].filter(Boolean).map(esc).join(' · ')}</span>
-      ${tag === 'a' ? `<span class="small">${countLine(n)}</span>` : ''}</span>
-    ${statusBadge(myReaction(c, a))}</${tag}>`;
+      ${tag === 'a' && !a.afgelast ? `<span class="small">${countLine(n)}</span>` : ''}</span>
+    ${a.afgelast ? badge('red', 'Afgelast') : statusBadge(myReaction(c, a))}</${tag}>`;
 }
 
 function hubAgenda(c) {
@@ -391,7 +397,7 @@ function hubAgenda(c) {
   if (tr) {
     const n = counts(c, tr);
     p.push(panel({ href: `activiteit/${tr.id}`, title: 'Volgende training', wide: true, more: 'Aanwezigheid', body: `
-      <div class="between"><div><b class="big">${esc(dLong(tr.datum))}</b><div class="muted small">${icon('pin')}${esc(tr.locatie)}</div></div>${statusBadge(myReaction(c, tr))}</div>
+      <div class="between"><div><b class="big">${esc(dLong(tr.datum))}</b><div class="muted small">${icon('pin')}${esc(tr.locatie ?? 'locatie volgt')}</div></div>${statusBadge(myReaction(c, tr))}</div>
       <progress class="bar" max="${n.totaal}" value="${n.ja.length}"></progress><p class="m0 small">${countLine(n)}</p>` }));
   }
   p.push(panel({ href: 'agenda/lijst', title: 'Komende activiteiten', more: 'Hele agenda', body: `
@@ -412,30 +418,33 @@ function hubAgenda(c) {
 
 function listAgenda(c) {
   const f = c.ui.ag ?? 'alle', when = c.ui.agw ?? 'komend';
-  let list = S.agenda(c.D).filter((a) => (f === 'alle' || a.soort === f) && (when === 'komend' ? a.datum >= c.D.vandaag : a.datum < c.D.vandaag));
+  let list = S.agenda(c.D).filter((a) => (f === 'alle' || a.soort === f) && (when === 'komend' ? a.datum >= dayRef(c, a) : a.datum < dayRef(c, a)));
   if (when === 'geweest') list = list.reverse();
   const groups = new Map();
   for (const a of list) { const k = a.datum.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
   const body = `${chips('ag', f, [['alle', 'Alles'], ['wedstrijd', 'Wedstrijden'], ['training', 'Training'], ['overig', 'Overig']])}
     ${chips('agw', when, [['komend', 'Komend'], ['geweest', 'Geweest']])}
     ${list.length ? [...groups].map(([k, l]) => `${h2(dMonth(`${k}-01`))}<div class="list">${l.map((a) => actRow(c, a, 'a')).join('')}</div>`).join('') : empty('Geen activiteiten met dit filter.', 'calendar')}
-    <p class="muted small">Trainingen zijn elke donderdag op Sportpark Molenwijk. Je geeft per activiteit Aanwezig of Afwezig door, tot het begin.</p>
-    ${coachBar(c, ['Activiteit toevoegen', 'Training herhalen (elke week)'])}`;
+    <p class="muted small">Je geeft per activiteit Aanwezig of Afwezig door, tot het begin. Wedstrijden zijn nog voorbeelddata.</p>
+    ${editBar(c, `<button class="btn primary sm" data-action="act-new">${icon('plus')}Activiteit toevoegen</button>`)}`;
   return page(c, { sec: 'agenda', active: 'agenda/lijst', title: 'Agenda en aanwezigheid', back: 'agenda', body });
 }
 
 function pageActiviteit(c, id) {
   const a = findAct(c, id);
   if (!a || a.soort === 'wedstrijd') return null;
-  const n = counts(c, a), future = a.datum >= c.D.vandaag;
+  const n = counts(c, a), future = isOpen(c, a);
   const band = `<p class="band-sub">${esc(dLong(a.datum))}${a.tijd ? ` · ${esc(a.tijd)}` : ''} · ${esc(a.locatie ?? 'locatie volgt')}</p>`;
   const body = `
-    ${future ? `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, a)}<p class="muted small m0">Wijzigen kan tot het begin. Er is geen veld voor een reden.</p></div>`
+    ${a.afgelast ? `<div class="card between"><b>Deze activiteit is afgelast.</b>${badge('red', 'Afgelast')}</div>`
+      : future ? `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, a)}<p class="muted small m0">Wijzigen kan tot het begin. Er is geen veld voor een reden.</p></div>`
       : `<div class="card between"><span>Jij was</span>${statusBadge(myReaction(c, a))}</div>`}
     ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
     <progress class="bar" max="${n.totaal}" value="${n.ja.length}"></progress>
     ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, l]) => (l.length ? `${h2(t, ` <span class="muted">(${l.length})</span>`)}<div class="list">${l.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
-    ${coachBar(c, future ? ['Herinner wie niet reageerde', 'Wijzigen', 'Afgelasten'] : ['Aanwezigheid corrigeren'])}`;
+    ${a.start && (future || a.afgelast) && Date.now() < a.start ? editBar(c, `<button class="btn ghost sm" data-action="act-edit" data-id="${a.id}">${icon('edit')}Wijzigen</button>
+      <button class="btn ghost sm" data-action="act-cancel" data-id="${a.id}">${a.afgelast ? 'Toch laten doorgaan' : 'Afgelasten'}</button>`) : ''}
+    ${coachBar(c, future ? ['Herinner wie niet reageerde'] : ['Aanwezigheid corrigeren'])}`;
   return page(c, { sec: 'agenda', active: 'agenda/lijst', title: a.titel, kicker: SOORT[a.soort], back: 'agenda/lijst', band, body });
 }
 
@@ -710,7 +719,7 @@ export const WIDGETS = {
     render: (c, size) => { const t = upcoming(c).find((a) => a.soort === 'training'); if (!t) return null;
       if (size === 'klein') return mini('Training', esc(dShort(t.datum).replace(/^\S+\s/, '')), esc(dLong(t.datum).split(' ')[0]));
       const n = counts(c, t);
-      return `<div class="between"><div><b>${esc(dLong(t.datum))}</b><div class="muted small">${esc(t.locatie)}</div></div>${statusBadge(myReaction(c, t))}</div><p class="m0 small">${countLine(n)}</p>`; } },
+      return `<div class="between"><div><b>${esc(dLong(t.datum))}</b><div class="muted small">${esc(t.locatie ?? 'locatie volgt')}</div></div>${statusBadge(myReaction(c, t))}</div><p class="m0 small">${countLine(n)}</p>`; } },
   rijschema: { title: 'Rijschema', hub: 'agenda', sizes: ['hoog', 'klein'], desc: 'Komende ritten; jouw rit gemarkeerd ("Mijn rit" in een klein vak)',
     render: (c, size) => { const up = c.D.wedstrijden.filter((w) => !w.odcThuis && w.status !== 'gespeeld');
       if (size === 'klein') { const mine = up.find((w) => w.rijders.includes(c.meKey)); return mini('Mijn rit', mine ? esc(dShort(mine.datum).replace(/^\S+\s/, '')) : '–', mine ? 'jij rijdt' : 'geen rit gepland'); }

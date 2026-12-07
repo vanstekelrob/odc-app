@@ -169,6 +169,44 @@ await fails(as('anon', null, `select * from attendance`), /permission denied/);
 await fails(user(X, `select set_my_attendance('w8', 'ja')`), /geen teamlid/);
 assert.equal((await user(X, `select * from attendance`)).length, 0, 'geen teamlid ziet niets');
 
+// ── Agenda: iedereen leest, alleen spelercoach/coach schrijft; aanwezigheid tot het begin ──
+const morgen = (await db.query(`select (current_date + 1)::text d`)).rows[0].d;
+const later = (await db.query(`select (current_date + 15)::text d`)).rows[0].d;
+await fails(user(C, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach en coach/);
+await fails(user(X, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach en coach/);
+await fails(as('anon', null, `select activity_add('training', 'Training', $1, '20:00', null, null)`, [morgen]), /permission denied/);
+await fails(user(B, `select activity_add('wedstrijd', 'X', $1, null, null, null)`, [morgen]), /Training of Overig/);
+await fails(user(B, `select activity_add('overig', '  ', $1, null, null, null)`, [morgen]), /titel ontbreekt/);
+await fails(user(B, `select activity_add('overig', 'Feest', current_date - 1, null, null, null)`), /al voorbij/);
+await fails(user(B, `select activity_add('training', 'Training', $1, '20:00', null, $1::date + 400)`, [morgen]), /maximaal een jaar/);
+assert.equal((await user(B, `select activity_add('training', ' Training ', $1, '20:00', 'Sportpark', $2) n`, [morgen, later]))[0].n, 3, 'elke week: 3 keer in 15 dagen');
+const acts = await user(C, `select id, titel, datum::text, reeks from activities order by datum`);
+assert.equal(acts.length, 3, 'iedereen in het team leest de agenda');
+assert.equal(acts[0].titel, 'Training');
+assert.ok(acts[0].reeks && acts.every((r) => r.reeks === acts[0].reeks), 'zelfde reeks');
+assert.equal((await user(X, `select * from activities`)).length, 0, 'geen teamlid ziet niets');
+await fails(user(B, `insert into activities (soort, titel, datum) values ('overig', 'x', current_date + 1)`), /permission denied/);
+await fails(user(B, `update activities set titel = 'x' where true`), /permission denied/);
+const act = acts[0].id;
+await fails(user(C, `select activity_update($1, 'overig', 'Teamavond', $2, '19:00', 'Kantine')`, [act, morgen]), /alleen voor spelercoach/);
+await user(B, `select activity_update($1, 'overig', 'Teamavond', $2, '19:00', 'Kantine')`, [act, morgen]);
+assert.deepEqual((await user(C, `select soort, titel, tijd::text, locatie from activities where id = $1`, [act]))[0], { soort: 'overig', titel: 'Teamavond', tijd: '19:00:00', locatie: 'Kantine' });
+await user(C, `select set_my_attendance($1, 'ja')`, [act]);
+await user(B, `select activity_cancel($1, true)`, [act]);
+await fails(user(C, `select set_my_attendance($1, 'nee')`, [act]), /afgelast/);
+await user(B, `select activity_cancel($1, false)`, [act]);
+await user(C, `select set_my_attendance($1, 'nee')`, [act]);
+await fails(user(C, `select set_my_attendance('00000000-0000-0000-0000-000000000000', 'ja')`), /onbekende activiteit/);
+// begonnen: aanwezigheid, wijzigen en afgelasten kunnen niet meer
+await db.query(`update activities set datum = current_date - 1 where id = $1`, [act]);
+await fails(user(C, `select set_my_attendance($1, 'ja')`, [act]), /tot het begin/);
+await fails(user(B, `select activity_update($1, 'overig', 'X', $2, null, null)`, [act, morgen]), /al begonnen/);
+await fails(user(B, `select activity_cancel($1, true)`, [act]), /al begonnen/);
+assert.deepEqual((await db.query(`select action from audit_log where action like 'activiteit%' order by id`)).rows.map((r) => r.action),
+  ['activiteit_nieuw', 'activiteit_gewijzigd', 'activiteit_afgelast', 'activiteit_terug'], 'logboek');
+await fails(user(B, `select require_editor()`), /permission denied/);
+await fails(user(B, `select check_activity('overig', 'x', current_date + 1, null, null)`), /permission denied/);
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);
