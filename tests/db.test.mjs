@@ -155,6 +155,20 @@ await fails(user(X, `select set_my_home($1)`, [home]), /geen teamlid/);
 await user(B, `select set_my_home(null)`);
 assert.equal((await user(B, `select * from member_prefs`)).length, 0, 'standaard herstellen');
 
+// ── Aanwezigheid: iedereen ziet het, alleen je eigen keuze wijzigen, laatste keuze telt ──
+await user(B, `select set_my_attendance('t2026-12-10', 'ja')`);
+await user(B, `select set_my_attendance('t2026-12-10', 'nee')`);
+await user(A, `select set_my_attendance('w8', 'ja')`);
+const att = await user(A, `select member_id, activiteit_id, status from attendance order by activiteit_id`);
+assert.deepEqual(att.map((r) => [r.member_id, r.activiteit_id, r.status]), [[mB, 't2026-12-10', 'nee'], [mA, 'w8', 'ja']], 'laatste keuze, voor iedereen zichtbaar');
+await fails(user(B, `select set_my_attendance('w8', 'misschien')`), /Aanwezig of Afwezig/);
+await fails(user(B, `select set_my_attendance('W8; drop', 'ja')`), /onbekende activiteit/);
+await fails(user(B, `insert into attendance (member_id, activiteit_id, status) values ($1, 'w8', 'nee')`, [mA]), /permission denied/);
+await fails(user(B, `update attendance set status = 'nee'`), /permission denied/);
+await fails(as('anon', null, `select * from attendance`), /permission denied/);
+await fails(user(X, `select set_my_attendance('w8', 'ja')`), /geen teamlid/);
+assert.equal((await user(X, `select * from attendance`)).length, 0, 'geen teamlid ziet niets');
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

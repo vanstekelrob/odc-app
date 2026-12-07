@@ -151,16 +151,18 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs] = await Promise.all([
+  const [team, members, prefs, attendance] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
     sb.from('member_prefs').select('home').maybeSingle().then(({ data, error }) => { if (error) console.warn(error); return data; }),
+    sb.from('attendance').select('member_id,activiteit_id,status').then(must),
   ]);
   state.team = team;
   state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
   state.me = members.find((m) => m.user_id === state.session.user.id && !m.archived_at) ?? null;
+  applyAttendance(attendance);
   await loadPhotos();
 }
 
@@ -529,11 +531,13 @@ const ACTIONS = {
   'logout': async (el) => { await busy(el, async () => must(await sb.auth.signOut())); },
   // ── Pagina's (voorbeelddata: wijzigingen blijven in dit scherm) ──
   'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; render(); },
-  'react': (el) => {
-    const a = [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === el.dataset.id);
-    if (!a) return;
+  'react': async (el) => {
+    const a = findActivity(el.dataset.id);
+    if (!a || a.reacties[state.me.username] === el.dataset.v) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('set_my_attendance', { p_activiteit: a.id, p_status: el.dataset.v })); return true; });
+    if (!ok) return;
     a.reacties[state.me.username] = el.dataset.v;
-    render(); toast('Voorbeeld: niet opgeslagen');
+    render(); toast(el.dataset.v === 'ja' ? 'Opgeslagen: aanwezig' : 'Opgeslagen: afwezig');
   },
   'poll-vote': (el) => {
     const p = state.demo.polls.find((x) => x.id === el.dataset.id);
@@ -614,6 +618,16 @@ const ACTIONS = {
       { keepOpen: false });
   },
 };
+
+// Opgeslagen aanwezigheid gaat boven de voorbeelddata (de activiteiten zelf zijn nog voorbeeld).
+const findActivity = (id) => [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === id);
+function applyAttendance(rows) {
+  const name = new Map(state.members.map((m) => [m.id, m.username]));
+  for (const r of rows) {
+    const a = findActivity(r.activiteit_id), key = name.get(r.member_id);
+    if (a && key) a.reacties[key] = r.status;
+  }
+}
 
 async function saveHome(btn, home, msg) {
   const ok = await busy(btn, async () => { must(await sb.rpc('set_my_home', { p_home: home })); return true; });
