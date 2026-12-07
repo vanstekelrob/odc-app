@@ -689,12 +689,12 @@ const ACTIONS = {
   },
   'toep-min': (el) => { if (T.minPoint(state.toep.potje, Number(el.dataset.i))) { buzz(15); toepCommit(); } },
   'toep-toep': () => { if (T.toep(state.toep.potje)) { buzz(80); toepCommit(); toast('TOEP! Tik zelf de punten aan.'); } },
-  'toep-next': () => { if (T.nextRound(state.toep.potje)) { toepCommit(); toast(`Ronde ${state.toep.potje.ronde}`); } },
+  'toep-klein': (el) => { if (T.addKlein(state.toep.potje, Number(el.dataset.i), Number(el.dataset.d))) { buzz(15); toepCommit(); } },
   'toep-undo': () => {
     const l = T.undo(state.toep.potje);
     if (!l) return;
     toepCommit();
-    toast(l.t === 'punt' ? 'Ongedaan: +1 weg' : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : 'Ongedaan: vorige ronde');
+    toast(l.t === 'punt' ? 'Ongedaan: +1 weg' : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : l.t === 'klein' ? 'Ongedaan: punt kleine spelersklassement' : 'Ongedaan');
   },
   'toep-end': () => toepFinish(),
   'toep-again': () => { const t = state.toep; t.setup.namen = t.potje.spelers.map((s) => s.naam); t.potje = T.newPotje(t.setup); toepCommit(); toast('Nieuw potje, zelfde spelers'); },

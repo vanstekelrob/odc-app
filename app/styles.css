@@ -547,18 +547,23 @@ button.btn-opt:focus-visible { outline: 3px solid var(--blue); outline-offset: 2
 .btn.icon-only svg { margin: 0; }
 .toep-done { display: grid; gap: 6px; border-color: var(--gold); background: #FBF4DC; }
 .toep-done b { font-size: 1.125rem; }
-.toep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.toep-grid.n5 .tk-pts, .toep-grid.n6 .tk-pts { font-size: 1.75rem; }
-.toep-grid.n5 .tk-sub, .toep-grid.n6 .tk-sub { display: none; }
-.tk { display: grid; gap: 2px; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: #fff; min-width: 0; }
-.tk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 6px; min-width: 0; }
-.tk-head b { min-width: 0; max-width: 100%; }
-.tk-head b { font-size: 1rem; }
-.tk-pts { font: 700 2.25rem/1 var(--font-num); color: var(--blue); text-align: center; }
-.tk-sub { text-align: center; min-height: 1.2em; }
+.toep-rows { display: grid; gap: 6px; }
+/* Rij per speler: naam | strafpunten | kleine punten (zelfde kolommen als de kop) */
+.tk, .tk-kop { display: grid; grid-template-columns: minmax(0, 1fr) 104px 92px; align-items: center; gap: 8px; }
+.tk { padding: 6px 8px; border: 2px solid var(--line); border-radius: 12px; background: #fff; }
+.tk-kop { padding: 0 10px; text-transform: uppercase; letter-spacing: .03em; font-size: .6875rem; }
+.tk-kop span + span { text-align: center; }
+.tk-name { display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.tk-name b { font-size: 1.0625rem; max-width: 100%; }
+.tk-cnt { display: grid; gap: 4px; justify-items: center; }
+.tk-pts { font: 700 1.625rem/1 var(--font-num); color: var(--blue); }
+.tk-pts small { font-size: .75rem; font-weight: 600; color: var(--muted); margin-left: 2px; }
+.tk-cnt.klein { padding-left: 8px; border-left: 1px solid var(--line); }
+.tk-cnt.klein .tk-pts { color: var(--text); }
 .turf { letter-spacing: 1px; font-weight: 700; color: var(--text); }
-.tk-btns { display: grid; grid-template-columns: 44px 1fr; gap: 6px; }
-.tk-plus, .tk-min { min-height: 48px; font-size: 1.25rem; font-weight: 700; justify-content: center; padding: 0; }
+.tk-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; width: 100%; }
+.tk-plus, .tk-min { min-height: 44px; font-size: 1.375rem; font-weight: 700; justify-content: center; padding: 0; }
+.toep-uitleg { margin: 8px 2px 0; }
 .tk.arm { border-color: var(--red); background: var(--red-soft); }
 .tk.arm .tk-pts { color: var(--red); }
 .tk.arm-new { animation: tk-shake .45s 2; }
@@ -574,7 +579,7 @@ button.btn-opt:focus-visible { outline: 3px solid var(--blue); outline-offset: 2
 .tk.af { opacity: .55; }
 .tk.af .tk-pts { color: var(--muted); }
 .tk.win { border-color: var(--gold); }
-.toep-bar { position: sticky; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); z-index: 5; display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px;
+.toep-bar { position: sticky; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); z-index: 5; display: grid; grid-template-columns: 1.4fr 1fr; gap: 6px;
   margin-top: 10px; padding: 6px; border-radius: 14px; background: #fff; box-shadow: 0 2px 12px rgba(24, 40, 59, .18); }
 .toep-bar .btn { min-height: 52px; justify-content: center; padding: 0 6px; font-size: .875rem; text-align: center; }
 .btn.toep-toep { background: var(--red); border-color: var(--red); color: #fff; font-size: 1.25rem; font-weight: 800; letter-spacing: .04em; }

@@ -15,13 +15,20 @@ T.addPoints(p, 0);
 assert.ok(T.isArmoede(p, p.spelers[0]), '14 van 15 = armoede');
 T.toep(p);
 assert.equal(p.spelers[0].punten, 14, 'TOEP! telt geen punten op');
-assert.equal(T.toepsInRonde(p), 1);
-T.nextRound(p);
-assert.equal(p.ronde, 2);
-assert.equal(T.toepsInRonde(p), 0, 'nieuwe ronde: nog niet getoept');
+// Kleine punten: eigen teller, niet onder 0, na 999 weer 0, ongedaan maken zet hem terug
+assert.equal(T.addKlein(p, 1, -1), false, 'kleine punten niet onder 0');
+T.addKlein(p, 1, 1); T.addKlein(p, 1, 1);
+assert.equal(p.spelers[1].klein, 2);
+T.undo(p);
+assert.equal(p.spelers[1].klein, 1, 'ongedaan: klein punt terug');
+p.spelers[1].klein = 999; T.addKlein(p, 1, 1);
+assert.equal(p.spelers[1].klein, 0, 'na 999 weer 0');
+T.undo(p); assert.equal(p.spelers[1].klein, 999, 'ongedaan na 999: weer 999');
+p.spelers[1].klein = 0; p.log.pop(); // de overgebleven klein-actie weg, zodat de rest van de test gelijk blijft
 T.addPoints(p, 0);
 assert.ok(T.isAf(p, p.spelers[0]) && !T.isArmoede(p, p.spelers[0]), '15 van 15 = eruit, geen armoede meer');
 assert.equal(T.addPoints(p, 0), false, 'eruit = geen punten meer');
+assert.equal(T.addKlein(p, 0, 1), false, 'eruit = geen kleine punten meer');
 plus(p, 1, 15);
 assert.ok(p.klaar, 'nog één over = klaar');
 assert.equal(p.winnaar, 'Cor');
@@ -34,7 +41,7 @@ assert.equal(p.spelers[1].punten, 0);
 T.undo(p);
 assert.equal(p.spelers[0].punten, 14, 'ongedaan: laatste +1 van speler 0');
 T.undo(p);
-assert.equal(p.ronde, 1, 'ongedaan: volgende ronde terug');
+assert.equal(p.log.at(-1)?.t, 'punt', 'ongedaan: TOEP! weg');
 assert.ok(T.minPoint(p, 0) && p.spelers[0].punten === 13);
 assert.equal(T.minPoint(p, 1), false, 'niet onder 0');
 

@@ -676,21 +676,22 @@ function toepOptions(o) {
     <label class="check"><input type="checkbox" data-change="toep-opt" name="streepjes"${o.streepjes ? ' checked' : ''}>Streepjes (turven) tonen</label></div>`;
 }
 function toepBoard(c) {
-  const t = c.toep, p = t.potje, toeps = T.toepsInRonde(p), fx = p.spelers[t.fx];
-  const card = (sp, i) => {
-    const af = T.isAf(p, sp), arm = !af && T.isArmoede(p, sp), stop = af || p.klaar;
+  const t = c.toep, p = t.potje, fx = p.spelers[t.fx];
+  // Eén rij per speler: naam | strafpunten met − en + | kleine spelersklassement met − en +.
+  const row = (sp, i) => {
+    const af = T.isAf(p, sp), arm = !af && T.isArmoede(p, sp), stop = af || p.klaar, kl = sp.klein ?? 0, n = esc(sp.naam);
     return `<div class="tk${arm ? ' arm' : ''}${arm && t.fx === i ? ' arm-new' : ''}${af ? ' af' : ''}${p.winnaar === sp.naam ? ' win' : ''}">
-      <div class="tk-head"><b class="ell">${esc(sp.naam)}</b>${af ? badge('grey', 'Eruit') : arm ? badge('red', 'Armoede') : p.winnaar === sp.naam ? badge('blue', 'Winnaar') : ''}</div>
-      <div class="tk-pts num" aria-live="polite">${sp.punten}</div>
-      <div class="tk-sub muted small">${p.limiet ? `${sp.punten} / ${p.limiet} pt` : 'strafpunten'}${t.setup.streepjes ? ` ${turven(sp.punten)}` : ''}</div>
-      <div class="tk-btns">
-        <button class="btn ghost tk-min" data-action="toep-min" data-i="${i}" aria-label="1 punt eraf bij ${esc(sp.naam)}"${sp.punten ? '' : ' disabled'}>−</button>
-        <button class="btn primary tk-plus" data-action="toep-plus" data-i="${i}" aria-label="1 strafpunt erbij voor ${esc(sp.naam)}"${stop ? ' disabled' : ''}>+1</button>
-      </div></div>`;
+      <div class="tk-name"><b class="ell">${n}</b>${af ? badge('grey', 'Eruit') : arm ? badge('red', 'Armoede') : p.winnaar === sp.naam ? badge('blue', 'Winnaar') : ''}${t.setup.streepjes && sp.punten ? `<span class="small">${turven(sp.punten)}</span>` : ''}</div>
+      <div class="tk-cnt"><b class="tk-pts num" aria-live="polite">${sp.punten}${p.limiet ? `<small>/${p.limiet}</small>` : ''}</b>
+        <span class="tk-btns"><button class="btn ghost tk-min" data-action="toep-min" data-i="${i}" aria-label="1 strafpunt eraf bij ${n}"${sp.punten ? '' : ' disabled'}>−</button>
+        <button class="btn primary tk-plus" data-action="toep-plus" data-i="${i}" aria-label="1 strafpunt erbij voor ${n}"${stop ? ' disabled' : ''}>+</button></span></div>
+      <div class="tk-cnt klein"><b class="tk-pts num">${kl}</b>
+        <span class="tk-btns"><button class="btn ghost tk-min" data-action="toep-klein" data-i="${i}" data-d="-1" aria-label="1 punt eraf in het kleine spelersklassement bij ${n}"${kl && !stop ? '' : ' disabled'}>−</button>
+        <button class="btn ghost tk-plus" data-action="toep-klein" data-i="${i}" data-d="1" aria-label="1 punt erbij in het kleine spelersklassement voor ${n}"${stop ? ' disabled' : ''}>+</button></span></div></div>`;
   };
   return `<div class="toep-top">
       <button class="btn ghost sm" data-action="toep-end">${icon('back')}Afsluiten</button>
-      <div class="toep-mid"><b>Ronde ${p.ronde}</b><span class="muted small">Limiet: ${LIMIET_LABEL(p.limiet)}${toeps ? ` · ${toeps}× getoept` : ''}</span></div>
+      <div class="toep-mid"><b>Limiet ${LIMIET_LABEL(p.limiet)}</b>${p.armoede ? `<span class="muted small">armoede bij ${p.limiet - 1}</span>` : ''}</div>
       <button class="btn ghost sm icon-only" data-action="toep-undo" aria-label="Ongedaan maken"${p.log.length ? '' : ' disabled'}>${icon('undo')}</button>
       <button class="btn ghost sm icon-only" data-action="toep-settings" aria-label="Instellingen">${icon('gear')}</button>
     </div>
@@ -699,10 +700,10 @@ function toepBoard(c) {
         <div class="btn-row"><button class="btn primary" data-action="toep-again">Opnieuw spelen</button><button class="btn ghost" data-action="toep-end">Nieuw potje</button></div></div>`
       : ''}
     ${fx && T.isArmoede(p, fx) ? `<div class="toep-fx" role="status"><span>Armoede!</span><b>${esc(fx.naam)}</b></div>` : ''}
-    <div class="toep-grid n${Math.min(p.spelers.length, 6)}">${p.spelers.map(card).join('')}</div>
+    <div class="toep-rows"><div class="tk-kop small muted"><span>Speler</span><span>Strafpunten</span><span>Kleine spelers&shy;klassement</span></div>${p.spelers.map(row).join('')}</div>
+    <p class="muted small toep-uitleg">Het kleine spelersklassement staat los van de strafpunten (die bepalen wie het potje wint). Het telt het hele potje door, na 999 weer 0. Wat 5 punten betekenen, regelen jullie aan tafel.</p>
     ${p.klaar ? '' : `<div class="toep-bar">
       <button class="btn toep-toep" data-action="toep-toep">TOEP!</button>
-      <button class="btn ghost" data-action="toep-next">Volgende ronde</button>
       <button class="btn ghost" data-action="toep-end">Potje klaar</button>
     </div>`}`;
 }
@@ -882,7 +883,7 @@ export const WIDGETS = {
     render: (c) => { const p = c.toep.potje;
       if (!p) return mini('Toepen', 'Start', 'nieuw potje');
       if (p.klaar) return mini('Toepen', 'Klaar', p.winnaar ? `${esc(p.winnaar)} wint` : 'potje klaar');
-      return mini('Toepen', `<span class="num">${p.ronde}</span>`, 'ronde bezig'); } },
+      return mini('Toepen', `<span class="num">${T.actief(p).length}</span>`, 'spelers nog in'); } },
   nieuws: { title: 'Teamnieuws', hub: 'nieuws', sizes: ['groot', 'hoog'], desc: 'Het laatste bericht (groot) of de laatste berichten (hoog)',
     render: (c, size) => { const list = c.D.berichten.filter((b) => !b.vast); if (!list.length) return null;
       if (size === 'groot') return `<b>${esc(list[0].titel)}</b><p class="m0 small">${esc(list[0].tekst)}</p><p class="m0 small muted">${esc(dShort(list[0].datum))}</p>`;

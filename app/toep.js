@@ -3,6 +3,9 @@
 // Regels: strafpunten tot de limiet; wie de limiet haalt ligt eruit. Op precies 1 punt onder de limiet staat een
 // speler op armoede; dat tonen we alleen (wie meegaat bepaalt de tafel). TOEP! telt nooit punten op; de scorehouder
 // tikt zelf elk punt aan. Geen stand of klassement over potjes heen (Rob 2026-12-07).
+// Kleine spelersklassement: een eigen teller per speler, los van de strafpunten, het hele potje lang, zonder limiet; na 999 weer 0. Wat 5 kleine punten
+// betekenen (volgende ronde meedoen) regelt de tafel zelf. Geen rondeteller (Rob 2026-12-07).
+export const KLEIN_MAX = 999;
 
 export const LIMIETEN = [10, 15, 20, 0]; // 0 = geen limiet
 export const MAX_SPELERS = 8;
@@ -31,14 +34,13 @@ export function cleanName(namen, naam) {
 export function newPotje(setup, now = Date.now()) {
   return {
     id: `t${now}`, start: now, limiet: setup.limiet, armoede: setup.armoede && setup.limiet > 0,
-    spelers: setup.namen.map((naam) => ({ naam, punten: 0 })), ronde: 1, log: [], klaar: false, winnaar: null,
+    spelers: setup.namen.map((naam) => ({ naam, punten: 0, klein: 0 })), log: [], klaar: false, winnaar: null,
   };
 }
 
 export const isAf = (p, s) => p.limiet > 0 && s.punten >= p.limiet;
 export const isArmoede = (p, s) => p.armoede && p.limiet > 0 && s.punten === p.limiet - 1;
 export const actief = (p) => p.spelers.filter((s) => !isAf(p, s));
-export const toepsInRonde = (p) => p.log.filter((l) => l.t === 'toep' && l.ronde === p.ronde).length;
 
 // Na elke wijziging: is er nog maar één speler over, dan is het potje klaar en is die de winnaar.
 function checkKlaar(p) {
@@ -51,7 +53,7 @@ export function addPoints(p, i) {
   const s = p.spelers[i];
   if (!s || p.klaar || isAf(p, s)) return false;
   s.punten += 1;
-  p.log.push({ t: 'punt', i, n: 1, ronde: p.ronde, at: Date.now() });
+  p.log.push({ t: 'punt', i, n: 1, at: Date.now() });
   checkKlaar(p);
   return true;
 }
@@ -59,19 +61,22 @@ export function minPoint(p, i) {
   const s = p.spelers[i];
   if (!s || s.punten <= 0) return false;
   s.punten -= 1;
-  p.log.push({ t: 'min', i, ronde: p.ronde, at: Date.now() });
+  p.log.push({ t: 'min', i, at: Date.now() });
   checkKlaar(p);
   return true;
 }
 export function toep(p) {
   if (p.klaar) return false;
-  p.log.push({ t: 'toep', ronde: p.ronde, at: Date.now() });
+  p.log.push({ t: 'toep', at: Date.now() });
   return true;
 }
-export function nextRound(p) {
-  if (p.klaar) return false;
-  p.log.push({ t: 'ronde', ronde: p.ronde, at: Date.now() });
-  p.ronde += 1;
+// Kleine spelersklassement +1 of −1: na 999 weer 0, niet onder 0. Wie eruit ligt of als het potje klaar is: niet meer.
+export function addKlein(p, i, d) {
+  const s = p.spelers[i];
+  if (!s || p.klaar || isAf(p, s) || (d < 0 && !s.klein)) return false;
+  const van = s.klein ?? 0;
+  s.klein = d > 0 ? (van >= KLEIN_MAX ? 0 : van + 1) : van - 1;
+  p.log.push({ t: 'klein', i, van, at: Date.now() });
   return true;
 }
 // Limiet of armoede wijzigen tijdens een potje (instellingen gelden direct).
@@ -85,7 +90,7 @@ export function undo(p) {
   if (!l) return null;
   if (l.t === 'punt') p.spelers[l.i].punten -= l.n;
   if (l.t === 'min') p.spelers[l.i].punten += 1;
-  if (l.t === 'ronde') p.ronde = l.ronde;
+  if (l.t === 'klein') p.spelers[l.i].klein = l.van;
   checkKlaar(p);
   return l;
 }
