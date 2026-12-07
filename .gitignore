@@ -1,0 +1,8 @@
+node_modules/
+supabase/.temp/
+supabase/.branches/
+supabase/functions/.env
+.env
+
+# Impeccable-werkbestanden
+.impeccable/

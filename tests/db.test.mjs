@@ -1,0 +1,145 @@
+// Database-test op een echte Postgres (PGlite, WASM) met een nagebootste Supabase-omgeving.
+// Controleert: alleen teamleden lezen, niemand schrijft direct, rollen/admin/teamcode alleen voor admins,
+// de laatste admin blijft, aanmelden alleen met geldige code en alleen via service_role.
+import { PGlite } from '@electric-sql/pglite';
+import { readFileSync, readdirSync } from 'node:fs';
+import assert from 'node:assert/strict';
+
+const db = new PGlite();
+await db.exec(`
+  create role anon nologin; create role authenticated nologin; create role service_role nologin bypassrls;
+  create schema auth;
+  create table auth.users (id uuid primary key);
+  create function auth.uid() returns uuid language sql stable as
+    $$ select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid $$;
+  grant usage on schema auth, public to anon, authenticated, service_role;
+  grant execute on function auth.uid() to anon, authenticated, service_role;
+  -- zoals Supabase: standaard alle rechten; de migratie moet die zelf intrekken
+  alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
+  alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
+`);
+
+const dir = new URL('../supabase/migrations/', import.meta.url);
+const migrations = readdirSync(dir).filter((f) => f.endsWith('.sql') && !f.includes('fotos')).sort();
+for (let i = 0; i < 2; i++) for (const f of migrations) await db.exec(readFileSync(new URL(f, dir), 'utf8')); // 2x: idempotent
+
+const uid = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;
+const [A, B, C, X] = [1, 2, 3, 9].map(uid);
+await db.exec(`insert into auth.users select ('00000000-0000-0000-0000-' || lpad(g::text, 12, '0'))::uuid from generate_series(1, 9) g`);
+
+// Voer SQL uit als een rol + gebruiker (zoals PostgREST dat doet).
+async function as(role, user, sql, params = []) {
+  return db.transaction(async (tx) => {
+    await tx.exec(`set local role ${role}`);
+    await tx.query(`select set_config('request.jwt.claim.sub', $1, true)`, [user ?? '']);
+    return (await tx.query(sql, params)).rows;
+  });
+}
+const user = (u, sql, p) => as('authenticated', u, sql, p);
+const service = (sql, p) => as('service_role', null, sql, p);
+const fails = async (p, re) => assert.match((await p.then(() => ({ message: 'GEEN FOUT' }), (e) => e)).message, re);
+
+// ── Basis na migratie ──
+assert.equal((await db.query(`select count(*)::int n from members where role = 'gast'`)).rows[0].n, 3, 'drie gastplekken');
+const [{ join_code: code }] = (await db.query(`select join_code from team_secrets`)).rows;
+assert.match(code, /^[A-HJ-NP-Z2-9]{8}$/, 'teamcode: 8 tekens zonder verwarrende tekens');
+
+// ── Aanmelden: alleen service_role, alleen met geldige code ──
+const reg = (u, name, c = code, nick = null) =>
+  service(`select register_member($1, $2, $3, $4, $5, $6, $7) id`, [u, name, c, name, null, 'Test', nick]);
+await fails(user(X, `select register_member($1, 'x', $2, 'X', null, 'Y', null)`, [X, code]), /permission denied/);
+await fails(as('anon', null, `select register_member($1, 'x', $2, 'X', null, 'Y', null)`, [X, code]), /permission denied/);
+await fails(user(X, `select team_code_ok($1)`, [code]), /permission denied/);
+await fails(reg(X, 'xavier', 'FOUTCODE'), /onbekende teamcode/);
+await fails(service(`select register_member($1, 'leeg', $2, '  ', null, 'Y', null)`, [X, code]), /voornaam ontbreekt/);
+await fails(service(`select register_member($1, 'x y', $2, 'X', null, 'Y', null)`, [X, code]), /members_username_check/);
+assert.equal((await service(`select team_code_ok($1) ok`, [` ${code.toLowerCase()} `]))[0].ok, true, 'code: hoofdletters/spaties maken niet uit');
+const [{ id: mA }] = await reg(A, 'anna', code, 'Annie');
+const [{ id: mB }] = await reg(B, 'bob');
+const [{ id: mC }] = await reg(C, 'cas');
+await fails(reg(X, 'anna'), /members_username_key/);
+await fails(reg(A, 'anna2'), /members_user_id_key/);
+assert.equal((await db.query(`select role, is_admin from members where id = $1`, [mA])).rows[0].role, 'speler', 'nieuw = speler');
+await db.query(`update members set is_admin = true where id = $1`, [mA]); // eerste admin: handmatig
+
+// ── Lezen: alleen actieve teamleden ──
+assert.equal((await user(B, `select * from members`)).length, 6, 'lid ziet iedereen (3 leden + 3 gasten)');
+assert.equal((await user(X, `select * from members`)).length, 0, 'account zonder lidmaatschap ziet niets');
+assert.equal((await user(X, `select * from team`)).length, 0);
+await fails(as('anon', null, `select * from members`), /permission denied/);
+await fails(user(B, `select * from team_secrets`), /permission denied/);
+assert.equal((await user(B, `select * from audit_log`)).length, 0, 'speler ziet logboek niet');
+assert.ok((await user(A, `select * from audit_log`)).length >= 3, 'admin ziet logboek');
+
+// ── Niemand schrijft direct ──
+await fails(user(A, `update members set role = 'coach' where id = $1`, [mB]), /permission denied/);
+await fails(user(B, `update members set is_admin = true where id = $1`, [mB]), /permission denied/);
+await fails(user(B, `insert into members (role, first_name) values ('gast', 'x')`), /permission denied/);
+await fails(user(A, `delete from members where id = $1`, [mB]), /permission denied/);
+await fails(user(A, `insert into audit_log (action) values ('nep')`), /permission denied/);
+
+// ── Eigen profiel ──
+await user(B, `select update_my_profile(' Bob ', 'van', 'Stekel', '  ')`);
+const b = (await db.query(`select first_name, infix, last_name, nickname from members where id = $1`, [mB])).rows[0];
+assert.deepEqual(b, { first_name: 'Bob', infix: 'van', last_name: 'Stekel', nickname: null }, 'trimmen, lege bijnaam = null');
+await fails(user(B, `select update_my_profile('', null, 'x', null)`), /voornaam ontbreekt/);
+await fails(user(X, `select update_my_profile('X', null, 'Y', null)`), /geen teamlid/);
+await user(B, `select set_my_photo($1)`, [`${B}/foto-1.jpg`]);
+await fails(user(B, `select set_my_photo($1)`, [`${A}/foto.jpg`]), /ongeldig fotopad/);
+await fails(user(B, `select set_my_photo($1)`, [`${B}/../x.jpg`]), /ongeldig fotopad/);
+await user(B, `select set_my_photo(null)`);
+
+// ── Rollen: alleen admin ──
+await fails(user(B, `select admin_set_role($1, 'coach')`, [mB]), /alleen voor admins/);
+await user(A, `select admin_set_role($1, 'spelercoach')`, [mB]);
+assert.equal((await db.query(`select role from members where id = $1`, [mB])).rows[0].role, 'spelercoach');
+await fails(user(A, `select admin_set_role($1, 'gast')`, [mB]), /onbekende rol/);
+const [{ id: gast }] = (await db.query(`select id from members where role = 'gast' limit 1`)).rows;
+await fails(user(A, `select admin_set_role($1, 'speler')`, [gast]), /teamlid niet gevonden/);
+assert.equal((await user(B, `select can_edit() ok`))[0].ok, true, 'spelercoach mag wijzigen');
+assert.equal((await user(C, `select can_edit() ok`))[0].ok, false, 'speler niet');
+
+// ── Admin: laatste admin blijft ──
+await fails(user(A, `select admin_set_admin($1, false)`, [mA]), /laatste admin/);
+await fails(user(A, `select admin_archive_member($1, true)`, [mA]), /laatste admin/);
+await fails(user(A, `select admin_set_admin($1, true)`, [gast]), /teamlid niet gevonden/);
+await user(A, `select admin_set_admin($1, true)`, [mB]);
+await user(B, `select admin_set_admin($1, false)`, [mA]);  // tweede admin mag de eerste het recht afnemen
+assert.equal((await user(A, `select is_admin() ok`))[0].ok, false);
+await fails(user(B, `select admin_set_admin($1, false)`, [mB]), /laatste admin/);
+await user(B, `select admin_set_admin($1, true)`, [mA]);
+
+// ── Teamcode ──
+await fails(user(C, `select admin_get_team_code()`), /alleen voor admins/);
+assert.equal((await user(A, `select admin_get_team_code() c`))[0].c, code);
+const [{ c: code2 }] = await user(A, `select admin_new_team_code() c`);
+assert.notEqual(code2, code);
+await fails(reg(X, 'xavier', code), /onbekende teamcode/, 'oude code werkt niet meer');
+assert.equal((await user(C, `select count(*)::int n from members`))[0].n, 6, 'bestaande leden blijven werken');
+
+// ── Archiveren ──
+await fails(user(C, `select admin_archive_member($1, true)`, [mB]), /alleen voor admins/);
+await user(A, `select admin_archive_member($1, true)`, [mC]);
+assert.equal((await user(C, `select * from members`)).length, 0, 'gearchiveerd lid ziet niets meer');
+await fails(user(C, `select update_my_profile('C', null, 'D', null)`), /geen teamlid/);
+assert.equal((await user(A, `select count(*)::int n from members where archived_at is not null`))[0].n, 1, 'blijft in de historie');
+await user(A, `select admin_archive_member($1, false)`, [mC]);
+assert.equal((await user(C, `select * from members`)).length, 6);
+
+// ── Profiel opschonen en logboek ──
+await user(A, `select admin_clear_profile($1, true, true)`, [mA]);
+assert.equal((await db.query(`select nickname from members where id = $1`, [mA])).rows[0].nickname, null);
+const actions = (await user(A, `select action from audit_log order by id`)).map((r) => r.action);
+for (const a of ['aanmelding', 'rol', 'admin_aan', 'admin_uit', 'teamcode_vernieuwd', 'gearchiveerd', 'teruggezet', 'profiel_opgeschoond'])
+  assert.ok(actions.includes(a), `logboek bevat ${a}`);
+
+// ── Wachtwoord ──
+await db.query(`update members set must_change_password = true where id = $1`, [mC]);
+await user(C, `select password_changed()`);
+assert.equal((await db.query(`select must_change_password m from members where id = $1`, [mC])).rows[0].m, false);
+
+// ── Account weg = lid weg (definitief verwijderen) ──
+await db.query(`delete from auth.users where id = $1`, [C]);
+assert.equal((await db.query(`select count(*)::int n from members where id = $1`, [mC])).rows[0].n, 0);
+
+console.log('db.test: alles goed');
