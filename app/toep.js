@@ -1,19 +1,20 @@
 // Toepen: scorebord aan de kaarttafel (specificatie Rob 2026-12-07). Alles staat op het toestel van de scorehouder
 // (localStorage): snel, ook zonder bereik, en spelers van buiten de selectie kunnen meedoen.
 // Regels: strafpunten tot de limiet; wie de limiet haalt ligt eruit. Op precies 1 punt onder de limiet staat een
-// speler op armoede: de inzet is dan 2. TOEP! telt nooit punten op; de scorehouder tikt zelf elk punt aan.
+// speler op armoede; dat tonen we alleen (wie meegaat bepaalt de tafel). TOEP! telt nooit punten op; de scorehouder
+// tikt zelf elk punt aan. Geen stand of klassement over potjes heen (Rob 2026-12-07).
 
 export const LIMIETEN = [10, 15, 20, 0]; // 0 = geen limiet
 export const MAX_SPELERS = 8;
 const KEY = 'odc-toep-v1';
 
 export function emptyState() {
-  return { setup: { namen: [], limiet: 15, armoede: true, trillen: true, streepjes: false }, potje: null, historie: [] };
+  return { setup: { namen: [], limiet: 15, armoede: true, trillen: true, streepjes: false }, potje: null };
 }
 export function load(storage) {
   try {
     const s = JSON.parse(storage.getItem(KEY) ?? 'null');
-    if (s && s.setup && Array.isArray(s.historie)) return s;
+    if (s && s.setup && Array.isArray(s.setup.namen)) return { setup: s.setup, potje: s.potje ?? null }; // oud klassement valt weg
   } catch { /* kapotte opslag: opnieuw beginnen */ }
   return emptyState();
 }
@@ -37,8 +38,6 @@ export function newPotje(setup, now = Date.now()) {
 export const isAf = (p, s) => p.limiet > 0 && s.punten >= p.limiet;
 export const isArmoede = (p, s) => p.armoede && p.limiet > 0 && s.punten === p.limiet - 1;
 export const actief = (p) => p.spelers.filter((s) => !isAf(p, s));
-// Inzet van de ronde: 2 zodra iemand die nog meedoet op armoede staat, anders 1.
-export const inzet = (p) => (p.spelers.some((s) => !isAf(p, s) && isArmoede(p, s)) ? 2 : 1);
 export const toepsInRonde = (p) => p.log.filter((l) => l.t === 'toep' && l.ronde === p.ronde).length;
 
 // Na elke wijziging: is er nog maar één speler over, dan is het potje klaar en is die de winnaar.
@@ -48,11 +47,11 @@ function checkKlaar(p) {
   else { p.klaar = false; p.winnaar = null; }
 }
 
-export function addPoints(p, i, n = 1) {
+export function addPoints(p, i) {
   const s = p.spelers[i];
   if (!s || p.klaar || isAf(p, s)) return false;
-  s.punten += n;
-  p.log.push({ t: 'punt', i, n, ronde: p.ronde, at: Date.now() });
+  s.punten += 1;
+  p.log.push({ t: 'punt', i, n: 1, ronde: p.ronde, at: Date.now() });
   checkKlaar(p);
   return true;
 }
@@ -90,48 +89,3 @@ export function undo(p) {
   checkKlaar(p);
   return l;
 }
-
-// Hoe vaak stond iemand op armoede: elke keer dat hij precies op limiet − 1 terechtkwam.
-export function armoedeCount(p) {
-  const pts = p.spelers.map(() => 0), out = p.spelers.map(() => 0);
-  if (!p.armoede || !(p.limiet > 0)) return out;
-  for (const l of p.log) {
-    if (l.t === 'punt') pts[l.i] += l.n; else if (l.t === 'min') pts[l.i] -= 1; else continue;
-    if (pts[l.i] === p.limiet - 1) out[l.i]++;
-  }
-  return out;
-}
-
-// Samenvatting voor het klassement. Zonder limiet (of handmatig gestopt) wint wie de minste punten heeft;
-// bij gelijk aantal is er geen winnaar.
-export function summary(p) {
-  const arm = armoedeCount(p);
-  let winnaar = p.winnaar;
-  if (!p.klaar) {
-    const over = actief(p), min = Math.min(...over.map((s) => s.punten));
-    const low = over.filter((s) => s.punten === min);
-    winnaar = low.length === 1 ? low[0].naam : null;
-  }
-  return {
-    id: p.id, datum: new Date(p.start).toISOString().slice(0, 10), limiet: p.limiet, rondes: p.ronde,
-    toeps: p.log.filter((l) => l.t === 'toep').length, winnaar,
-    spelers: p.spelers.map((s, i) => ({ naam: s.naam, punten: s.punten, af: isAf(p, s), armoede: arm[i] })),
-  };
-}
-export const hasPoints = (p) => p.spelers.some((s) => s.punten > 0);
-
-// Klassement over alle bewaarde potjes: meeste overwinningen, dan minst strafpunten per potje.
-export function klassement(historie) {
-  const per = new Map();
-  for (const h of historie) for (const s of h.spelers) {
-    const r = per.get(s.naam) ?? { naam: s.naam, gewonnen: 0, gespeeld: 0, punten: 0, armoede: 0 };
-    r.gespeeld++; r.punten += s.punten; r.armoede += s.armoede; if (h.winnaar === s.naam) r.gewonnen++;
-    per.set(s.naam, r);
-  }
-  return [...per.values()].map((r) => ({ ...r, gem: r.punten / r.gespeeld }))
-    .sort((a, b) => b.gewonnen - a.gewonnen || a.gem - b.gem || a.naam.localeCompare(b.naam, 'nl'));
-}
-
-// Tussenstand van het potje: minste strafpunten bovenaan, wie eruit ligt onderaan.
-export const tussenstand = (p) => p.spelers.map((s, i) => ({ ...s, i, af: isAf(p, s), armoede: isArmoede(p, s) }))
-  .sort((a, b) => a.af - b.af || a.punten - b.punten);

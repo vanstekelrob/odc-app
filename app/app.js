@@ -680,7 +680,13 @@ const ACTIONS = {
     if (t.setup.namen.length < 2) return toast('Voeg minstens 2 spelers toe');
     t.potje = T.newPotje(t.setup); toepCommit();
   },
-  'toep-plus': (el) => { if (T.addPoints(state.toep.potje, Number(el.dataset.i), Number(el.dataset.n))) { buzz(15); toepCommit(); if (state.toep.potje.klaar) buzz([60, 40, 60]); } },
+  'toep-plus': (el) => {
+    const p = state.toep.potje, i = Number(el.dataset.i);
+    if (!T.addPoints(p, i)) return;
+    const arm = T.isArmoede(p, p.spelers[i]); // net op armoede gekomen: extra effect
+    buzz(p.klaar ? [60, 40, 60] : arm ? [120, 60, 120, 60, 240] : 15);
+    toepCommit(arm ? i : undefined);
+  },
   'toep-min': (el) => { if (T.minPoint(state.toep.potje, Number(el.dataset.i))) { buzz(15); toepCommit(); } },
   'toep-toep': () => { if (T.toep(state.toep.potje)) { buzz(80); toepCommit(); toast('TOEP! Tik zelf de punten aan.'); } },
   'toep-next': () => { if (T.nextRound(state.toep.potje)) { toepCommit(); toast(`Ronde ${state.toep.potje.ronde}`); } },
@@ -688,12 +694,11 @@ const ACTIONS = {
     const l = T.undo(state.toep.potje);
     if (!l) return;
     toepCommit();
-    toast(l.t === 'punt' ? `Ongedaan: +${l.n} weg` : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : 'Ongedaan: vorige ronde');
+    toast(l.t === 'punt' ? 'Ongedaan: +1 weg' : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : 'Ongedaan: vorige ronde');
   },
   'toep-end': () => toepFinish(),
   'toep-again': () => { const t = state.toep; t.setup.namen = t.potje.spelers.map((s) => s.naam); t.potje = T.newPotje(t.setup); toepCommit(); toast('Nieuw potje, zelfde spelers'); },
   'toep-settings': () => { sheet.innerHTML = toepSettings(ctx()); if (!sheet.open) sheet.showModal(); },
-  'toep-reset': () => { if (!confirm('Het hele toep-klassement op dit toestel wissen? Dit kan niet ongedaan.')) return; state.toep.historie = []; toepCommit(); },
   'ft-edit': (el) => openFineTypeSheet(el.dataset.id ?? null),
   'ft-del': async (el) => {
     const t = state.demo.boetelijst.find((x) => x.id === el.dataset.id);
@@ -883,17 +888,12 @@ async function savePoll(form) {
 }
 
 // ───────── Toepen (scorebord op dit toestel) ─────────
-// Bewaren na elke tik; een uitgespeeld potje staat meteen in het klassement (en gaat er weer uit bij ongedaan maken).
-function toepCommit() {
-  const t = state.toep, p = t.potje;
-  if (p) {
-    const i = t.historie.findIndex((h) => h.id === p.id);
-    if (p.klaar) { if (i < 0) t.historie.push(T.summary(p)); else t.historie[i] = T.summary(p); }
-    else if (i >= 0) t.historie.splice(i, 1);
-  }
+// Bewaren na elke tik. fx = speler die net op armoede kwam: alleen deze ene weergave krijgt het effect.
+function toepCommit(fx) {
+  const t = state.toep;
   try { T.save(localStorage, t); } catch { toast('Opslaan op dit toestel lukt niet'); }
   const settings = sheet.open && sheet.querySelector('[data-toep-settings]');
-  render();
+  t.fx = fx; render(); delete t.fx;
   if (settings) { sheet.innerHTML = toepSettings(ctx()); sheet.showModal(); }
 }
 const buzz = (ms) => { if (state.toep.setup.trillen) navigator.vibrate?.(ms); };
@@ -904,10 +904,7 @@ function toepAddName(naam) {
 }
 function toepFinish() {
   const t = state.toep, p = t.potje;
-  if (!p.klaar && T.hasPoints(p)) {
-    if (!confirm('Potje beëindigen? Wie de minste strafpunten heeft, wint (bij gelijk: geen winnaar).')) return;
-    t.historie.push(T.summary(p));
-  } else if (!p.klaar && !confirm('Potje afsluiten zonder punten? Het telt niet mee.')) return;
+  if (!p.klaar && p.log.length && !confirm('Potje stoppen? De stand van dit potje gaat weg.')) return;
   t.setup.namen = p.spelers.map((s) => s.naam);
   t.potje = null; toepCommit();
 }
