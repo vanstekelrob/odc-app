@@ -314,7 +314,6 @@ label.search { margin-bottom: 10px; }
 .tbl td { padding: 6px; border-top: 1px solid var(--line); vertical-align: middle; }
 .tbl tbody tr:nth-child(even) { background: #FAFBFD; }
 .tbl tr.hl { background: var(--blue-soft); font-weight: 700; }
-.tbl tr.hl td:first-child { box-shadow: inset 3px 0 0 var(--blue); }
 .tbl .n { text-align: center; white-space: nowrap; font-family: var(--font-num); font-variant-numeric: tabular-nums; font-size: .9375rem; }
 .tbl th.n { font-family: var(--font); font-size: .6875rem; }
 .tbl .wide { width: 100%; max-width: 0; }
@@ -409,7 +408,7 @@ progress.bar.grey::-moz-progress-bar { background: #94A3B8; }
 .right { display: grid; justify-items: end; gap: 4px; flex: none; }
 .post h2 { margin: 6px 0 4px; font-size: 1.0625rem; }
 .post p { margin: 0 0 8px; }
-.post.pinned { border-color: var(--red); border-left-width: 4px; }
+.post.pinned { border-color: #F5C2C5; background: var(--red-soft); }
 .poll { display: grid; gap: 8px; }
 .poll h2 { margin: 0; font-size: 1rem; }
 .opts { display: grid; gap: 10px; }
@@ -434,7 +433,7 @@ b.blue, span.blue { color: var(--blue); }
 /* ═════════ Portaal (homepage): 1 groot, 2 hoog, 4 klein; inhoud per vak te kiezen ═════════ */
 a.pinned {
   display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; padding: 10px 12px; border-radius: 12px;
-  background: var(--red-soft); border-left: 4px solid var(--red); color: var(--text); text-decoration: none;
+  background: var(--red-soft); border: 1px solid #F5C2C5; color: var(--text); text-decoration: none;
 }
 a.pinned > svg { width: 22px; height: 22px; color: var(--red); flex: none; margin-top: 2px; }
 a.pinned b { display: block; }
