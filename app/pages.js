@@ -21,8 +21,8 @@ export const SECTIONS = {
     pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
   kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes en toepen',
     pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['toepen', 'Toepen']] },
-  nieuws: { title: 'Nieuws', icon: 'news', nav: 'meer', desc: 'Mededelingen, berichten en polls',
-    pages: [['nieuws', 'Overzicht'], ['berichten', 'Berichten'], ['polls', 'Polls']] },
+  nieuws: { title: 'Nieuws', icon: 'news', nav: 'meer', desc: 'Polls',
+    pages: [['nieuws', 'Overzicht'], ['polls', 'Polls']] },
 };
 
 // ───────── Kleine bouwstenen ─────────
@@ -148,7 +148,6 @@ function hubWedstrijden(c) {
       <p class="center m0 small"><b>${esc(dLong(next.datum))}</b> · ${dagen === 0 ? 'vandaag' : `over ${plural(dagen, 'dag', 'dagen')}`}</p>
       <div class="facts">
         <span>${icon('pin')}${esc(next.locatie.naam)}, ${esc(next.locatie.plaats.replace(POSTCODE, ''))}</span>
-        <span>${icon('clock')}Verzamelen: ${esc(next.verzamelen ?? 'volgt')}</span>
         <span>${icon('check')}Jij: ${statusBadge(myReaction(c, next))}</span>
         ${lastVsLine(c, next)}
         ${next.rijders.length ? `<span>${icon('car')}Rijden: ${next.rijders.map((k) => esc(sn(c, k))).join(', ')}</span>` : ''}
@@ -218,7 +217,6 @@ function matchCard(c, id, tab = '') {
       <div class="card info">
         <div><span>Datum</span><b>${esc(dLong(w.datum))}</b></div>
         <div><span>Aftrap</span><b>${esc(w.tijd ?? (gespeeld ? 'niet bekend' : 'volgt'))}</b></div>
-        ${gespeeld ? '' : `<div><span>Verzamelen</span><b>${esc(w.verzamelen ?? 'volgt')}</b></div>`}
         <div><span>Locatie</span><b>${esc(loc.naam)}<br><span class="muted small">${esc(loc.adres)}, ${esc(loc.plaats)} · ${esc(loc.veld)}</span></b></div>
         <div><span>Wedstrijdnr.</span><b class="num">${w.nr}</b></div>
         <a class="btn ghost sm" href="${route}" target="_blank" rel="noopener noreferrer">${icon('ext')}Route</a>
@@ -231,7 +229,7 @@ function matchCard(c, id, tab = '') {
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
       ${w.datum <= c.today ? editBar(c, `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>`) : ''}
-      ${coachBar(c, gespeeld ? ['Verslag schrijven'] : ['Verplaatsen', 'Afgelasten', 'Verzameltijd'])}`;
+      ${coachBar(c, gespeeld ? ['Verslag schrijven'] : ['Verplaatsen', 'Afgelasten'])}`;
   } else if (tab === 'opstelling' && !gespeeld) {
     // Nog te spelen: de opstelling van de trainer (4 periodes); spelers zien hem pas als hij definitief is.
     const saved = c.lu.team[w.id];
@@ -581,13 +579,18 @@ function hubKantine(c) {
   const pot = S.finePot(c.D);
   const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
   const last = c.D.boetes.filter((b) => c.byKey.has(b.speler)).slice(-3).reverse().map((b) => S.fineOf(c.D, b));
+  const mine = pot.rows.find((r) => r.key === c.meKey), canFine = c.me.role === 'speler' || c.me.role === 'spelercoach';
+  const tp = c.toep.potje;
   const p = [
     panel({ href: 'boetepot', title: 'Boetepot', red: true, wide: true, more: 'Stand', body: `
-      ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [pot.aantal, 'Boetes']], 2)}
+      ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [canFine ? euro(mine?.totaal ?? 0) : '–', canFine ? 'Jij staat op' : 'Jij (coach)']], 2)}
       <ol class="top3">${pot.rows.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${euro(r.totaal)}</b></li>`).join('')}</ol>` }),
     panel({ href: 'kratjes', title: 'Kratjes', more: 'Volgorde', body: order.length ? `
       <p class="m0 small muted">Aan de beurt</p><div class="who big">${av(c, order[0].key, '')}<b class="ell">${esc(nm(c, order[0].key))}</b></div>
       <p class="m0 small">Daarna: ${order.slice(1, 3).map((o) => esc(sn(c, o.key))).join(', ')}</p>` : '<p class="muted m0">Nog niemand.</p>' }),
+    panel({ href: 'toepen', title: 'Toepen', more: tp ? 'Verder spelen' : 'Starten', body: tp
+      ? `<b>${tp.klaar ? (tp.winnaar ? `${esc(tp.winnaar)} won het potje` : 'Potje klaar') : 'Er loopt een potje'}</b><p class="m0 small muted">${plural(tp.spelers.length, 'speler', 'spelers')} · ${T.actief(tp).length} nog in</p>`
+      : '<b class="toep-cta">Begin een potje!</b>' }),
     panel({ href: 'boetepot', title: 'Laatste boetes', red: true, more: 'Stand', body: last.length ? `<div class="list flat">${last.map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(sn(c, b.speler))}</span><span class="muted small">${esc(b.naam)} · ${esc(dShort(b.datum))}</span></span><b class="num">${euro(b.bedrag)}</b></div>`).join('')}</div>` : '<p class="muted m0">Nog geen boetes.</p>' }),
   ];
   return page(c, { sec: 'kantine', active: 'kantine', title: 'Kantine', body: `<div class="panels">${p.join('')}</div>` });
@@ -604,7 +607,7 @@ function pageBoetepot(c, tab = '') {
     const fined = new Set(pot.rows.map((r) => r.key));
     const rows = [...pot.rows.filter(known(c)), ...players(c).filter((m) => !fined.has(m.username)).map((m) => ({ key: m.username, totaal: 0, aantal: 0, rank: null }))];
     body = `<div class="card pot"><span class="kicker-dark">In de pot</span><b class="pot-total num">${euro(pot.totaal)}</b>
-        <span class="muted small">${plural(pot.aantal, 'boete', 'boetes')} dit seizoen · aan het eind doen we er iets leuks mee</span></div>
+        <span class="muted small">${plural(pot.aantal, 'boete', 'boetes')} dit seizoen</span></div>
       ${editBar(c, fineBtn(c))}
       ${rows.length ? `<div class="list pot-list">${rows.map((r) => `<a class="row pot-row${r.rank && r.rank <= 3 && r.totaal ? ` p${r.rank}` : ''}${r.key === c.meKey ? ' hl' : ''}" href="#/boetepot/${esc(r.key)}">
         ${r.totaal ? rk(r.rank) : '<span class="rk">–</span>'}${av(c, r.key)}<span class="grow"><span class="name">${esc(nm(c, r.key))}</span><span class="muted small">${r.aantal ? plural(r.aantal, 'boete', 'boetes') : 'Nog geen boetes'}</span></span>
@@ -728,7 +731,6 @@ export const toepSettings = (c) => `<div class="sheet-body" data-toep-settings><
   ${toepOptions(c.toep.setup)}<button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
 
 // ═════════ NIEUWS ═════════
-const pinned = (c) => c.D.berichten.find((b) => b.vast) ?? null;
 // Echte polls hebben een deadline (ms); voorbeeldpolls sluiten aan het eind van de voorbeelddag.
 const pollOpen = (c, p) => (p.deadline ? Date.now() < p.deadline : p.sluit >= c.D.vandaag);
 const openPolls = (c) => c.D.polls.filter((p) => pollOpen(c, p));
@@ -739,21 +741,10 @@ function pollOption(c, p, o) {
   return `${esc(nm(c, o.speler))} <span class="muted small">${o.min}' tegen ${esc(teamShort(w?.tegenstander ?? ''))}</span>`;
 }
 function hubNieuws(c) {
-  const pin = pinned(c), rest = c.D.berichten.filter((b) => !b.vast).slice(0, 3), op = openPolls(c);
+  const op = openPolls(c);
   const p = [];
-  if (pin) p.push(panel({ href: 'berichten', title: 'Mededeling', red: true, wide: true, more: 'Lees', body: `<b>${esc(pin.titel)}</b><p class="m0 small">${esc(pin.tekst)}</p><p class="m0 small muted">${esc(dShort(pin.datum))} · ${esc(sn(c, pin.door))}</p>` }));
-  p.push(panel({ href: 'berichten', title: 'Laatste berichten', more: 'Alle berichten', body: `<div class="list flat">${rest.map((b) => `<div class="row static">${icon('news')}<span class="grow"><span class="name">${esc(b.titel)}</span><span class="muted small">${esc(dShort(b.datum))}</span></span></div>`).join('')}</div>` }));
   p.push(panel({ href: 'polls', title: 'Polls', more: 'Alle polls', body: op.length ? op.map((x) => `<b>${esc(x.vraag)}</b><p class="m0 small muted">sluit ${esc(pollDeadline(x))} · ${x.stemmen[c.meKey] !== undefined ? 'jij hebt gestemd' : '<span class="red b">jij hebt nog niet gestemd</span>'}</p>`).join('') : '<p class="muted m0">Geen open polls.</p>' }));
   return page(c, { sec: 'nieuws', active: 'nieuws', title: 'Nieuws', body: `<div class="panels">${p.join('')}</div>` });
-}
-
-function pageBerichten(c) {
-  const list = [...c.D.berichten].sort((a, b) => (b.vast - a.vast) || b.datum.localeCompare(a.datum));
-  const body = `${list.map((b) => `<article class="card post${b.vast ? ' pinned' : ''}">${b.vast ? badge('red', 'Mededeling') : ''}<h2>${esc(b.titel)}</h2>
-      <p>${esc(b.tekst)}</p><p class="muted small m0">${esc(dLong(b.datum))} · ${esc(nm(c, b.door))}</p></article>`).join('')}
-    <p class="muted small">Reageren gaat via WhatsApp. Een mededeling staat bovenaan de homepage tot hij wordt losgemaakt.</p>
-    ${coachBar(c, ['Bericht plaatsen', 'Mededeling vastzetten'])}`;
-  return page(c, { sec: 'nieuws', active: 'berichten', title: 'Berichten', back: 'nieuws', body });
 }
 
 function pagePolls(c) {
@@ -794,8 +785,6 @@ export function notifications(c) {
   if (next?.rijders.includes(c.meKey)) out.push({ id: `rit-${next.id}`, ic: 'car', t: `Je bent aan de beurt om te rijden: ${dShort(next.datum)} naar ${teamShort(next.tegenstander)}`, href: 'agenda', d: c.D.vandaag });
   if (next?.gepubliceerd) out.push({ id: `ops-${next.id}`, ic: 'field', t: `De opstelling tegen ${teamShort(next.tegenstander)} is gepubliceerd`, href: 'wedstrijden', d: c.D.vandaag });
   for (const p of openPolls(c).filter((x) => x.deadline && x.stemmen[c.meKey] === undefined)) out.push({ id: `poll-${p.id}`, ic: 'poll', t: `Nieuwe poll: ${p.vraag}`, href: 'polls', d: c.today });
-  const pin = pinned(c);
-  if (pin) out.push({ id: `med-${pin.id}`, ic: 'news', t: `Nieuwe mededeling: ${pin.titel}`, href: 'nieuws', d: pin.datum });
   const fine = c.D.boetes.filter((b) => b.speler === c.meKey).at(-1);
   if (fine) out.push({ id: `boete-${fine.id}`, ic: 'euro', t: `Je hebt een boete gekregen: ${S.fineOf(c.D, fine).naam}`, href: `boetepot/${c.meKey}`, d: fine.datum });
   if (c.isAdmin) {
@@ -897,10 +886,6 @@ export const WIDGETS = {
       if (!p) return mini('Toepen', 'Start', 'nieuw potje');
       if (p.klaar) return mini('Toepen', 'Klaar', p.winnaar ? `${esc(p.winnaar)} wint` : 'potje klaar');
       return mini('Toepen', `<span class="num">${T.actief(p).length}</span>`, 'spelers nog in'); } },
-  nieuws: { title: 'Teamnieuws', hub: 'nieuws', sizes: ['groot', 'hoog'], desc: 'Het laatste bericht (groot) of de laatste berichten (hoog)',
-    render: (c, size) => { const list = c.D.berichten.filter((b) => !b.vast); if (!list.length) return null;
-      if (size === 'groot') return `<b>${esc(list[0].titel)}</b><p class="m0 small">${esc(list[0].tekst)}</p><p class="m0 small muted">${esc(dShort(list[0].datum))}</p>`;
-      return listRows(c.D.berichten.slice(0, 5).map((b) => `<li><span class="grow"><span class="b ell">${esc(b.titel)}</span><span class="muted small">${esc(dShort(b.datum))}</span></span></li>`)); } },
   polls: { title: 'Polls', hub: 'nieuws', sizes: ['hoog', 'klein'], desc: 'Open polls en of jij al stemde',
     render: (c, size) => { const op = openPolls(c);
       if (size === 'klein') return mini('Polls', op.length, op.length === 1 ? 'open poll' : 'open polls');
@@ -910,7 +895,6 @@ export const WIDGETS = {
       const items = [];
       if (next) items.push(['wedstrijden', `${counts(c, next).geen.length} zonder reactie voor ${teamShort(next.tegenstander)}`]);
       if (tr) items.push(['agenda', `${counts(c, tr).geen.length} zonder reactie voor de training`]);
-      if (next && !next.verzamelen) items.push(['wedstrijden', 'Verzameltijd invullen']);
       // Geen eigen hub: elk punt linkt naar de hub waar het geregeld wordt.
       return items.length ? listRows(items.map(([hub, t]) => `<li><a class="grow" href="#/${hub}">${esc(t)}</a>${icon('chevron')}</li>`)) : null; } },
 };
@@ -999,14 +983,13 @@ export function sectionRoute(c, r) {
     case 'kratjes': return one(pageKratjes(c));
     case 'toepen': return one(pageToepen(c, b ?? ''));
     case 'nieuws': return one(hubNieuws(c));
-    case 'berichten': return one(pageBerichten(c));
     case 'polls': return one(pagePolls(c));
     case 'meldingen': return { html: pageMeldingen(c), nav: 'meer' };
     default: return null;
   }
 }
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
-  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', toepen: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', toepen: 'kantine', polls: 'nieuws' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING MAKEN (iedereen: eigen opstelling; spelercoach/coach: de echte voor de volgende wedstrijd) ═════════
