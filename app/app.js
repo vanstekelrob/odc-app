@@ -160,7 +160,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -176,6 +176,7 @@ async function loadCore() {
     sb.from('notification_reads').select('note_id').then(must),
     sb.from('fine_types').select('id,naam,bedrag').order('volgorde').then(must),
     sb.from('fines').select('id,member_id,naam,bedrag,datum,door').order('id').then(must),
+    sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur').order('nr').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -187,7 +188,7 @@ async function loadCore() {
     start: new Date(`${a.datum}T${a.tijd ?? '23:59'}`).getTime(), reacties: {} }));
   applyAttendance(attendance);
   applyLineups(teamLineups, myLineup);
-  applyCratesAndResults(crates, results, goals, corrections);
+  applyCratesAndResults(crates, results, goals, corrections, cards);
   applyFines(fineTypes, fines);
   await loadPhotos();
 }
@@ -628,6 +629,8 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('adjust_stat', { p_member: idOfKey(el.dataset.key), p_kind: el.dataset.kind, p_delta: Number(el.dataset.d) })); return true; });
     if (ok) { await busy(null, refresh); toast('Gecorrigeerd'); }
   },
+  'card-add': (el) => el.closest('form').querySelector('[data-cards]').insertAdjacentHTML('beforeend', cardRow(ctx())),
+  'card-del': (el) => el.closest('.card-row').remove(),
   'result-open': (el) => openResultSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   // ── Agenda (spelercoach en coach) ──
   'act-new': () => openActivitySheet(null),
@@ -743,7 +746,7 @@ function applyLineups(teamRows, mine) {
 }
 
 // Kratjes, uitslagen en correcties uit de database vervangen de voorbeelddata daarvan.
-function applyCratesAndResults(crates, results, goals, corrections) {
+function applyCratesAndResults(crates, results, goals, corrections, cards) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.kratjes = crates.map((r) => ({ datum: r.datum, speler: key.get(r.member_id), door: key.get(r.door) })).filter((r) => r.speler);
   state.demo.correcties = Object.fromEntries(corrections.map((r) => [key.get(r.member_id), { goals: r.goals, assists: r.assists }]).filter(([k]) => k));
@@ -754,6 +757,7 @@ function applyCratesAndResults(crates, results, goals, corrections) {
     w.motm ??= { winnaars: [], stemmen: {} }; // shortcut: stemmen voor Man of the Match komt in stap 3
     w.goals = goals.filter((g) => g.wedstrijd_id === r.wedstrijd_id)
       .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null }));
+    w.kaarten = cards.filter((k) => k.wedstrijd_id === r.wedstrijd_id && key.has(k.member_id)).map((k) => ({ speler: key.get(k.member_id), kleur: k.kleur }));
   }
 }
 
@@ -808,6 +812,8 @@ function openResultSheet(w) {
         <label>${esc(tegen)} <input type="number" name="tegen" inputmode="numeric" min="0" max="30" value="${w.tegen ?? 0}" required></label>
       </div>
       <div data-goals>${goalRows(c, w.voor ?? 0, w.goals ?? [])}</div>
+      <div class="goal-row"><b>Kaarten</b><div data-cards>${(w.kaarten ?? []).map((k) => cardRow(c, k)).join('')}</div>
+        <button type="button" class="btn ghost sm" data-action="card-add">${icon('plus')}Kaart toevoegen</button></div>
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">Opslaan</button>
     </form>
@@ -826,6 +832,14 @@ function goalRows(c, n, prev) {
   }
   return html || '<p class="muted small m0">Geen doelpunten voor ODC.</p>';
 }
+// Eén kaart: speler (of gastplek) en geel of rood.
+function cardRow(c, k = {}) {
+  const ms = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach' || m.role === 'gast');
+  return `<div class="field-row card-row">
+    <label>Speler <select name="kaart_speler"><option value="">Kies…</option>${ms.map((m) => { const key = keyOfMember(m); return `<option value="${esc(key)}"${k.speler === key ? ' selected' : ''}>${esc(fullName(m))}</option>`; }).join('')}</select></label>
+    <label>Kaart <select name="kaart_kleur"><option value="geel">Geel</option><option value="rood"${k.kleur === 'rood' ? ' selected' : ''}>Rood</option></select></label>
+    <button type="button" class="btn ghost sm" data-action="card-del" aria-label="Kaart weghalen">${icon('x')}</button></div>`;
+}
 async function saveResult(form) {
   const f = new FormData(form), w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id);
   const voor = Number(f.get('voor')), tegen = Number(f.get('tegen'));
@@ -835,10 +849,15 @@ async function saveResult(form) {
   if (door.some((d) => !d)) return formError(form, 'Kies bij elk doelpunt wie scoorde.');
   if (door.some((d, i) => d === 'eigen' && assist[i])) return formError(form, 'Een eigen doelpunt van de tegenstander heeft geen assist.');
   if (door.some((d, i) => assist[i] && d === assist[i])) return formError(form, 'Scorer en assist kunnen niet dezelfde zijn.');
+  const ks = f.getAll('kaart_speler'), kl = f.getAll('kaart_kleur');
+  if (ks.some((k) => !k)) return formError(form, 'Kies bij elke kaart de speler, of haal de kaart weg.');
+  const per = (k, kleur) => ks.filter((x, i) => x === k && kl[i] === kleur).length;
+  if (ks.some((k) => per(k, 'geel') > 2 || per(k, 'rood') > 1)) return formError(form, 'Een speler kan per wedstrijd hoogstens 2 gele en 1 rode kaart krijgen.');
   formError(form);
   const goals = door.map((d, i) => ({ door: d === 'eigen' ? null : idOfKey(d), assist: assist[i] ? idOfKey(assist[i]) : null }));
+  const kaarten = ks.map((k, i) => ({ speler: idOfKey(k), kleur: kl[i] }));
   const ok = await busy(form.querySelector('[type=submit]'), async () => {
-    must(await sb.rpc('set_match_result', { p_wedstrijd: w.id, p_voor: voor, p_tegen: tegen, p_goals: goals })); return true;
+    must(await sb.rpc('set_match_result', { p_wedstrijd: w.id, p_voor: voor, p_tegen: tegen, p_goals: goals, p_kaarten: kaarten })); return true;
   });
   if (!ok) return;
   sheet.close(); await busy(null, refresh); toast('Uitslag opgeslagen');

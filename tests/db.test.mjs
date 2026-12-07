@@ -302,6 +302,23 @@ await fails(user(X, `select mark_notes_read($1)`, [['a']]), /geen teamlid/);
 await fails(user(C, `insert into notification_reads (member_id, note_id) values ($1, 'x')`, [mA]), /permission denied/);
 await user(C, `select mark_notes_read('{}')`);
 
+// ── Kaarten bij de uitslag ──
+const cards = (arr) => JSON.stringify(arr);
+await user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'geel' }, { speler: mA, kleur: 'geel' }, { speler: mC, kleur: 'rood' }])]);
+assert.deepEqual((await user(C, `select member_id, kleur from match_cards where wedstrijd_id = 'w2' order by nr`)).map((r) => [r.member_id, r.kleur]),
+  [[mA, 'geel'], [mA, 'geel'], [mC, 'rood']], 'kaarten opgeslagen');
+await user(B, `select set_match_result('w2', 1, 0, $1)`, [goals([{ door: mA, assist: null }])]);
+assert.equal((await user(C, `select count(*)::int n from match_cards where wedstrijd_id = 'w2'`))[0].n, 3, 'zonder kaarten blijven ze staan');
+await fails(user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'geel' }, { speler: mA, kleur: 'geel' }, { speler: mA, kleur: 'geel' }])]), /hoogstens 2 gele/);
+await fails(user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'rood' }, { speler: mA, kleur: 'rood' }])]), /hoogstens 2 gele en 1 rode/);
+await fails(user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'paars' }])]), /geel of rood/);
+await fails(user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: X, kleur: 'geel' }])]), /alleen spelers en gastplekken/);
+await fails(user(B, `select set_match_result('w2', 0, 0, '[]', $1)`, [cards([{ speler: 'kapot', kleur: 'geel' }])]), /ongeldige kaart/);
+assert.equal((await user(C, `select count(*)::int n from match_cards where wedstrijd_id = 'w2'`))[0].n, 3, 'mislukte poging verandert niets');
+await user(B, `select set_match_result('w2', 0, 0, '[]', '[]')`);
+assert.equal((await user(C, `select count(*)::int n from match_cards where wedstrijd_id = 'w2'`))[0].n, 0, 'lege lijst haalt alles weg');
+await fails(user(B, `insert into match_cards values ('w2', 1, $1, 'geel')`, [mA]), /permission denied/);
+
 // ── Boetepot: uitdelen en verwijderen door spelercoach/coach, geen open of betaald ──
 assert.equal((await user(C, `select count(*)::int n from fine_types`))[0].n, 25, 'boetelijst staat erin');
 await fails(user(C, `select fine_add($1, 'b3')`, [mA]), /alleen voor spelercoach/);

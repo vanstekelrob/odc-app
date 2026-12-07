@@ -517,3 +517,15 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .pot-row.p2 { background: linear-gradient(90deg, #EEF1F4, #fff 70%); }
 .pot-row.p3 { background: linear-gradient(90deg, #F7E8DA, #fff 70%); }
 .pot-row .rk { width: 28px; height: 28px; }
+
+/* Kaarten: klein geel of rood kaartje */
+.kc { display: inline-block; width: 10px; height: 14px; border-radius: 2px; vertical-align: -2px; margin-right: 4px; box-shadow: 0 0 0 1px rgba(0, 0, 0, .15); }
+.kc.geel { background: #F5C518; }
+.kc.rood { background: var(--red); }
+.row > .kc { flex: none; width: 14px; height: 19px; margin: 0; }
+
+/* Opstelling in een hoog homepagevak: alleen foto of initialen */
+.pitch.tiny { margin: 6px auto 0; width: 100%; }
+.pitch.tiny .pl .avatar.pl-av { width: 26px; height: 26px; font-size: .5625rem; border-width: 1.5px; }
+.field-row.card-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
+.card-row > .btn { min-height: var(--tap); min-width: var(--tap); }

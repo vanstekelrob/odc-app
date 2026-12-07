@@ -36,6 +36,8 @@ const pot2 = S.finePot({ boetelijst: [], boetes: [
   { id: 3, speler: 'c', naam: 'Te laat', bedrag: 2 }, { id: 4, speler: 'b', naam: 'Blunder', bedrag: 9 }] });
 assert.deepEqual(pot2.rows.map((r) => [r.key, r.totaal, r.rank]), [['b', 10, 1], ['a', 10, 1], ['c', 2, 3]], 'gelijk bedrag = gedeelde plek, meeste boetes eerst');
 assert.equal(pot2.totaal, 22);
+const kr = S.cardRanking({ wedstrijden: [{ status: 'gespeeld', kaarten: [{ speler: 'a', kleur: 'geel' }, { speler: 'b', kleur: 'rood' }, { speler: 'gast:1', kleur: 'rood' }, { speler: 'c', kleur: 'geel' }, { speler: 'c', kleur: 'geel' }] }] });
+assert.deepEqual(kr.map((r) => [r.key, r.geel, r.rood, r.rank]), [['c', 2, 0, 1], ['b', 0, 1, 2], ['a', 1, 0, 3]], 'kaarten: meeste eerst, dan rood; gast telt niet');
 const keys = ['rob', ...Array.from({ length: 15 }, (_, i) => `test_${i + 1}`)];
 const order = S.crateOrder(D, keys, (k) => k);
 assert.ok(order[0].n <= order.at(-1).n, 'minst gehaald staat bovenaan');

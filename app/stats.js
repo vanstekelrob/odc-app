@@ -100,6 +100,21 @@ export function playerStats(D, key) {
   };
 }
 
+// Kaarten (Rob 2026-12-07): per speler geel en rood uit de uitslagen; meeste kaarten bovenaan, bij gelijk aantal
+// de meeste rode. Gastplekken tellen niet mee.
+export function cardRanking(D) {
+  const per = new Map();
+  for (const w of played(D)) for (const k of w.kaarten ?? []) {
+    if (isGast(k.speler)) continue;
+    const r = per.get(k.speler) ?? { key: k.speler, geel: 0, rood: 0 };
+    r[k.kleur]++; per.set(k.speler, r);
+  }
+  const rows = [...per.values()].map((r) => ({ ...r, n: r.geel + r.rood })).sort((a, b) => b.n - a.n || b.rood - a.rood);
+  let rank = 0, prev = null;
+  rows.forEach((r, i) => { const t = `${r.n}/${r.rood}`; if (t !== prev) { rank = i + 1; prev = t; } r.rank = rank; });
+  return rows;
+}
+
 // Boetepot (§9.9, aangepast door Rob 2026-12-07): boetes worden het hele seizoen gespaard, geen open of betaald.
 // Een boete uit de database heeft naam en bedrag zelf; een voorbeeldboete verwijst naar de boetelijst.
 export const fineOf = (D, b) => (b.naam ? b : { ...b, naam: '', bedrag: 0, ...D.boetelijst.find((x) => x.id === b.boete), id: b.id });

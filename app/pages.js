@@ -13,7 +13,7 @@ export const SECTIONS = {
   wedstrijden: { title: 'Wedstrijden', icon: 'ball', nav: 'wedstrijden', desc: 'Programma, uitslagen, wedstrijdkaart en opstelling',
     pages: [['wedstrijden', 'Overzicht'], ['wedstrijden/programma', 'Programma'], ['opstelling', 'Opstelling']] },
   statistieken: { title: 'Statistieken', icon: 'chartbar', nav: 'statistieken', desc: 'Competitie, topscorers, assists, Man of the Match en seizoen',
-    pages: [['statistieken', 'Overzicht'], ['competitie', 'Competitie'], ['topscorers', 'Topscorers'], ['assists', 'Assists'], ['motm', 'Man of the Match'], ['seizoen', 'Seizoen']] },
+    pages: [['statistieken', 'Overzicht'], ['competitie', 'Competitie'], ['topscorers', 'Topscorers'], ['assists', 'Assists'], ['kaarten', 'Kaarten'], ['motm', 'Man of the Match'], ['seizoen', 'Seizoen']] },
   agenda: { title: 'Agenda', icon: 'calendar', nav: 'agenda', desc: 'Trainingen, wedstrijden, aanwezigheid en rijschema',
     pages: [['agenda', 'Overzicht'], ['agenda/lijst', 'Agenda'], ['rijschema', 'Rijschema']] },
   team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf, spelerskaarten en transfers',
@@ -91,10 +91,12 @@ function matchRow(w, tag = 'div') {
 }
 
 // Het veld (4-3-3) met de spelers op hun plek.
-function pitch(c, veld, { small = false } = {}) {
-  return `<div class="pitch${small ? ' small' : ''}" role="img" aria-label="Opstelling">
+// tiny: smal homepagevak, alleen foto of initialen (de naam staat in het label van het veld).
+function pitch(c, veld, { small = false, tiny = false } = {}) {
+  const label = tiny ? `Opstelling: ${c.D.formatie.filter((p) => veld[p]).map((p) => sn(c, veld[p])).join(', ')}` : 'Opstelling';
+  return `<div class="pitch${small || tiny ? ' small' : ''}${tiny ? ' tiny' : ''}" role="img" aria-label="${esc(label)}">
     <i class="pl-line"></i><i class="pl-circle"></i><i class="pl-box pl-top"></i><i class="pl-box pl-bot"></i>
-    ${c.D.formatie.map((p) => { const k = veld[p]; return `<span class="pl p-${p}">${av(c, k, 'pl-av')}<span class="pl-n">${esc(sn(c, k))}</span></span>`; }).join('')}
+    ${c.D.formatie.map((p) => { const k = veld[p]; return `<span class="pl p-${p}">${av(c, k, 'pl-av')}${tiny ? '' : `<span class="pl-n">${esc(sn(c, k))}</span>`}</span>`; }).join('')}
   </div>`;
 }
 
@@ -200,6 +202,7 @@ function matchCard(c, id, tab = '') {
       ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min == null ? '' : `${g.min}'`}</span>${icon('ball')}
           <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist ? `<span class="muted small">assist ${esc(nm(c, g.assist))}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
         <p class="muted small">Doelpunten van gastplekken staan hier wel, maar tellen niet mee in de ranglijsten.</p>
+        ${w.kaarten?.length ? `${h2('Kaarten')}<div class="list">${w.kaarten.map((k) => `<div class="row static">${cardChip(k.kleur)}<span class="grow name">${esc(name(k.speler))}</span><span class="muted small">${k.kleur === 'geel' ? 'Geel' : 'Rood'}</span></div>`).join('')}</div>` : ''}
         ${h2('Man of the Match')}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}</span><span class="muted small">${plural(w.motm.stemmen[k], 'stem', 'stemmen')}</span></span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
@@ -273,6 +276,7 @@ function hubStatistieken(c) {
     panel({ href: 'competitie', title: 'Competitiestand', wide: true, more: 'Volledige stand', body: `${compactStand(c)}<p class="muted small m0">ODC staat ${odc.pos}e met ${odc.p} punten · bijgewerkt ${esc(dShort(c.D.competitie.bijgewerkt))}</p>` }),
     panel({ href: 'topscorers', title: 'Topscorers', red: true, more: 'Ranglijst', body: top3(c, S.ranking(S.goalCounts(c.D)), 'goals') }),
     panel({ href: 'assists', title: 'Assists', more: 'Ranglijst', body: top3(c, S.ranking(S.assistCounts(c.D)), 'assists') }),
+    panel({ href: 'kaarten', title: 'Kaarten', more: 'Ranglijst', body: cardTop3(c) }),
     panel({ href: 'motm', title: 'Man of the Match', red: true, more: 'Ranglijst', body: `${top3(c, S.ranking(S.motmCounts(c.D)), '×')}
       ${lastW ? `<p class="m0 small"><b>Laatste:</b> ${esc(lastW.motm.winnaars.map((k) => nm(c, k)).join(', '))} <span class="muted">(${esc(teamShort(lastW.tegenstander))})</span></p>` : ''}` }),
     panel({ href: 'seizoen', title: 'Seizoen in cijfers', more: 'Seizoensoverzicht', body: `${kpis([[rec.g, 'Gespeeld'], [rec.w, 'Winst', 'blue'], [rec.gl, 'Gelijk'], [rec.v, 'Verlies', 'red']])}
@@ -329,6 +333,23 @@ function pageRanking(c, kind) {
     ${c.canEdit ? correctBlock(c, kind === 'topscorers' ? 'goals' : 'assists', S.ranking(kind === 'topscorers' ? S.goalCounts(c.D) : S.assistCounts(c.D))) : ''}
     <p class="muted small">Wed. = keer in de wedstrijdselectie · Gem. = per wedstrijd. ${kind === 'topscorers' ? `Eigen doelpunten van de tegenstander (${S.ownGoals(c.D)})` : 'Assists'}${gastN ? ` en ${kind === 'topscorers' ? 'doelpunten' : 'assists'} van gastplekken (${gastN})` : ''} tellen niet mee.</p>`;
   return page(c, { sec: 'statistieken', active: kind, title: kind === 'topscorers' ? 'Topscorers' : 'Assists', back: 'statistieken', body });
+}
+
+// Kaarten: geel en rood per speler, ingevuld bij de uitslag.
+const cardChip = (kleur) => `<span class="kc ${kleur}" aria-hidden="true"></span>`;
+const cardCells = (r) => `<span class="nowrap">${cardChip('geel')}<b class="num">${r.geel}</b></span> <span class="nowrap">${cardChip('rood')}<b class="num">${r.rood}</b></span>`;
+function cardTop3(c) {
+  const rows = S.cardRanking(c.D).filter(known(c)).slice(0, 3);
+  return rows.length ? `<ol class="top3">${rows.map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span>${cardCells(r)}</li>`).join('')}</ol>` : '<p class="muted m0">Nog geen kaarten.</p>';
+}
+function pageKaarten(c) {
+  const rows = S.cardRanking(c.D).filter(known(c));
+  const tot = rows.reduce((t, r) => ({ geel: t.geel + r.geel, rood: t.rood + r.rood }), { geel: 0, rood: 0 });
+  const body = `${kpis([[tot.geel, 'Geel'], [tot.rood, 'Rood', 'red']], 2)}
+    ${rows.length ? tbl([['#', 'n'], ['Speler', 'wide'], [`${cardChip('geel')}<span class="sr-only">Geel</span>`, 'n'], [`${cardChip('rood')}<span class="sr-only">Rood</span>`, 'n']],
+      rows.map((r) => ({ hl: r.key === c.meKey, cells: [[rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [r.geel, 'n b'], [r.rood, 'n b red']] }))) : empty('Nog geen kaarten.', 'shield')}
+    <p class="muted small">Kaarten worden ingevuld bij de uitslag op de wedstrijdkaart. Meeste kaarten bovenaan, bij gelijk aantal de meeste rode. Gastplekken tellen niet mee. Een kaart geeft niet vanzelf een boete.</p>`;
+  return page(c, { sec: 'statistieken', active: 'kaarten', title: 'Kaarten', back: 'statistieken', body });
 }
 
 function pageMotm(c) {
@@ -723,8 +744,8 @@ export const WIDGETS = {
     render: (c) => listRows(S.played(c.D).slice(-8).reverse().map((w) => `<li><span class="grow ell">${esc(teamShort(w.tegenstander))}</span><b class="num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</b>${formChips([S.result(w)])}</li>`)) },
   vorm: { title: 'Vorm', hub: 'wedstrijden', sizes: ['klein'], desc: 'De laatste vijf uitslagen (W, G, V)',
     render: (c) => mini('Vorm', `<span class="vorm">${S.record(c.D).vorm.slice(-5).map((x) => `<i class="${x}">${x}</i>`).join('')}</span>`) },
-  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot'], desc: 'Het veld met de opstelling van de volgende wedstrijd',
-    render: (c) => { const w = S.nextMatch(c.D); return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, { small: true })}` : null; } },
+  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot', 'hoog'], desc: 'Het veld met de opstelling van de volgende wedstrijd (hoog: met foto of initialen)',
+    render: (c, size) => { const w = S.nextMatch(c.D); return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, size === 'hoog' ? { tiny: true } : { small: true })}` : null; } },
   competitie: { title: 'Competitiestand', hub: 'statistieken', sizes: ['groot', 'hoog', 'klein'], desc: 'De stand; ODC gemarkeerd',
     render: (c, size) => { const st = c.D.competitie.stand, odc = st.find((t) => t.team === c.D.odc);
       if (size === 'klein') return mini('Stand', `${odc.pos}e`, `${odc.p} punten`);
@@ -822,10 +843,8 @@ function widget(c, key, i, editing) {
 
 export function portaal(c) {
   const home = resolveHome(c, c.home);
-  const pin = pinned(c);
   return `<h1 class="sr-only">Home</h1>
     ${needsPositions(c) ? `<a class="pinned" href="#/profiel">${icon('field')}<span class="grow"><b>Kies je posities</b><span class="small">Geef in je profiel je 1e en 2e positie op; daarmee begint de opstelling.</span></span></a>` : ''}
-    ${pin ? `<a class="pinned" href="#/nieuws">${icon('news')}<span class="grow"><b>${esc(pin.titel)}</b><span class="small">${esc(pin.tekst)}</span></span></a>` : ''}
     <div class="portal">${home.map((k, i) => widget(c, k, i, c.editHome)).join('')}</div>
     <div class="portal-foot">${c.editHome
       ? '<button class="btn primary" data-action="home-edit">Klaar</button><button class="btn ghost" data-action="home-reset">Standaard herstellen</button>'
@@ -867,6 +886,7 @@ export function sectionRoute(c, r) {
     case 'statistieken': return one(hubStatistieken(c));
     case 'competitie': return one(pageCompetitie(c));
     case 'topscorers': case 'assists': return one(pageRanking(c, a));
+    case 'kaarten': return one(pageKaarten(c));
     case 'motm': return one(pageMotm(c));
     case 'seizoen': return one(pageSeizoen(c, b ?? ''));
     case 'agenda': return one(b === 'lijst' ? listAgenda(c) : b ? null : hubAgenda(c));
@@ -886,7 +906,7 @@ export function sectionRoute(c, r) {
     default: return null;
   }
 }
-const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
+const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
   activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', transfers: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
