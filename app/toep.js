@@ -70,6 +70,15 @@ export function toep(p) {
   p.log.push({ t: 'toep', at: Date.now() });
   return true;
 }
+// Speler erbij tijdens het potje (achteraan, op 0). Ongedaan maken haalt hem weer weg.
+export function addPlayer(p, naam) {
+  const n = p.klaar ? null : cleanName(p.spelers.map((s) => s.naam), naam);
+  if (!n) return null;
+  p.spelers.push({ naam: n, punten: 0, klein: 0 });
+  p.log.push({ t: 'speler', i: p.spelers.length - 1, at: Date.now() });
+  checkKlaar(p);
+  return n;
+}
 // Kleine spelersklassement +1 of −1: na 999 weer 0, niet onder 0. Wie eruit ligt of als het potje klaar is: niet meer.
 export function addKlein(p, i, d) {
   const s = p.spelers[i];
@@ -91,6 +100,7 @@ export function undo(p) {
   if (l.t === 'punt') p.spelers[l.i].punten -= l.n;
   if (l.t === 'min') p.spelers[l.i].punten += 1;
   if (l.t === 'klein') p.spelers[l.i].klein = l.van;
+  if (l.t === 'speler') p.spelers.pop();
   checkKlaar(p);
   return l;
 }

@@ -45,6 +45,14 @@ assert.equal(p.log.at(-1)?.t, 'punt', 'ongedaan: TOEP! weg');
 assert.ok(T.minPoint(p, 0) && p.spelers[0].punten === 13);
 assert.equal(T.minPoint(p, 1), false, 'niet onder 0');
 
+// Speler toevoegen tijdens het potje: achteraan op 0, geen dubbele naam, ongedaan maken haalt hem weg
+const j = T.newPotje(setup, 5);
+assert.equal(T.addPlayer(j, ' bas '), null, 'dubbele naam');
+assert.equal(T.addPlayer(j, 'Dirk'), 'Dirk');
+assert.deepEqual(j.spelers.at(-1), { naam: 'Dirk', punten: 0, klein: 0 });
+T.addPoints(j, 3); T.undo(j); T.undo(j);
+assert.equal(j.spelers.length, 3, 'ongedaan: Dirk weer weg');
+
 // Zonder limiet: geen armoede, niemand eruit, nooit klaar
 const r = T.newPotje({ ...setup, limiet: 0 }, 3);
 plus(r, 0, 30);

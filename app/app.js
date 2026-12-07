@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet, toepSettings } from './pages.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
 import { periodAt, moveInLineup, POSITIES } from './stats.js';
 import * as T from './toep.js';
 
@@ -694,10 +694,12 @@ const ACTIONS = {
     const l = T.undo(state.toep.potje);
     if (!l) return;
     toepCommit();
-    toast(l.t === 'punt' ? 'Ongedaan: +1 weg' : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : l.t === 'klein' ? 'Ongedaan: punt kleine spelersklassement' : 'Ongedaan');
+    toast(l.t === 'punt' ? 'Ongedaan: +1 weg' : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : l.t === 'klein' ? 'Ongedaan: punt kleine spelersklassement' : l.t === 'speler' ? 'Ongedaan: speler weer weg' : 'Ongedaan');
   },
   'toep-end': () => toepFinish(),
   'toep-again': () => { const t = state.toep; t.setup.namen = t.potje.spelers.map((s) => s.naam); t.potje = T.newPotje(t.setup); toepCommit(); toast('Nieuw potje, zelfde spelers'); },
+  'toep-join-open': () => { sheet.innerHTML = toepJoinSheet(ctx()); if (!sheet.open) sheet.showModal(); document.getElementById('toep-join-naam')?.focus(); },
+  'toep-join': (el) => toepJoin(el.dataset.naam),
   'toep-settings': () => { sheet.innerHTML = toepSettings(ctx()); if (!sheet.open) sheet.showModal(); },
   'ft-edit': (el) => openFineTypeSheet(el.dataset.id ?? null),
   'ft-del': async (el) => {
@@ -897,6 +899,11 @@ function toepCommit(fx) {
   if (settings) { sheet.innerHTML = toepSettings(ctx()); sheet.showModal(); }
 }
 const buzz = (ms) => { if (state.toep.setup.trillen) navigator.vibrate?.(ms); };
+function toepJoin(naam) {
+  const p = state.toep.potje, n = T.addPlayer(p, naam);
+  if (!n) { toast(p.spelers.length >= T.MAX_SPELERS ? `Hoogstens ${T.MAX_SPELERS} spelers` : 'Vul een (nieuwe) naam in'); return; }
+  sheet.close(); toepCommit(); toast(`${n} doet mee`);
+}
 function toepAddName(naam) {
   const n = T.cleanName(state.toep.setup.namen, naam);
   if (!n) { toast(state.toep.setup.namen.length >= T.MAX_SPELERS ? `Hoogstens ${T.MAX_SPELERS} spelers` : 'Vul een (nieuwe) naam in'); return false; }
@@ -1196,6 +1203,7 @@ async function onSubmit(e) {
   if (kind === 'result') return saveResult(form);
   if (kind === 'fine') return saveFine(form);
   if (kind === 'finetype') return saveFineType(form);
+  if (kind === 'toep-join') return toepJoin(form.naam.value);
   if (kind === 'toep-add') { if (toepAddName(form.naam.value)) document.getElementById('toep-naam')?.focus(); return; }
   if (kind === 'poll') return savePoll(form);
 }

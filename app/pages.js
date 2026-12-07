@@ -62,7 +62,9 @@ const tbl = (head, rows) => `<div class="tbl-wrap"><table class="tbl"><thead><tr
 const who = (c, k) => `<span class="who">${av(c, k)}<span class="ell">${esc(nm(c, k))}</span></span>`;
 
 // Paginaframe: blauwe sectiekop + subnavigatie van de sectie.
-function page(c, { sec, active, title, back = null, kicker, band = '', body }) {
+function page(c, { sec, active, title, back = null, kicker, band = '', body, bare = false }) {
+  // bare: zonder sectiekop en tabbladen (toepen tijdens een potje: meer ruimte voor spelers)
+  if (bare) return `<h1 class="sr-only">${esc(title)}</h1><div class="pg">${body}</div>`;
   const s = SECTIONS[sec];
   const sub = s ? `<nav class="subnav" aria-label="${esc(s.title)}">${s.pages.map(([href, label]) =>
     `<a href="#/${href}"${href === active ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : '';
@@ -682,12 +684,12 @@ function toepBoard(c) {
     const af = T.isAf(p, sp), arm = !af && T.isArmoede(p, sp), stop = af || p.klaar, kl = sp.klein ?? 0, n = esc(sp.naam);
     return `<div class="tk${arm ? ' arm' : ''}${arm && t.fx === i ? ' arm-new' : ''}${af ? ' af' : ''}${p.winnaar === sp.naam ? ' win' : ''}">
       <div class="tk-name"><b class="ell">${n}</b>${af ? badge('grey', 'Eruit') : arm ? badge('red', 'Armoede') : p.winnaar === sp.naam ? badge('blue', 'Winnaar') : ''}${t.setup.streepjes && sp.punten ? `<span class="small">${turven(sp.punten)}</span>` : ''}</div>
-      <div class="tk-cnt"><b class="tk-pts num" aria-live="polite">${sp.punten}${p.limiet ? `<small>/${p.limiet}</small>` : ''}</b>
-        <span class="tk-btns"><button class="btn ghost tk-min" data-action="toep-min" data-i="${i}" aria-label="1 strafpunt eraf bij ${n}"${sp.punten ? '' : ' disabled'}>−</button>
-        <button class="btn primary tk-plus" data-action="toep-plus" data-i="${i}" aria-label="1 strafpunt erbij voor ${n}"${stop ? ' disabled' : ''}>+</button></span></div>
-      <div class="tk-cnt klein"><b class="tk-pts num">${kl}</b>
-        <span class="tk-btns"><button class="btn ghost tk-min" data-action="toep-klein" data-i="${i}" data-d="-1" aria-label="1 punt eraf in het kleine spelersklassement bij ${n}"${kl && !stop ? '' : ' disabled'}>−</button>
-        <button class="btn ghost tk-plus" data-action="toep-klein" data-i="${i}" data-d="1" aria-label="1 punt erbij in het kleine spelersklassement voor ${n}"${stop ? ' disabled' : ''}>+</button></span></div></div>`;
+      <div class="tk-cnt"><button class="btn ghost tk-min" data-action="toep-min" data-i="${i}" aria-label="1 strafpunt eraf bij ${n}"${sp.punten ? '' : ' disabled'}>−</button>
+        <b class="tk-pts num" aria-live="polite">${sp.punten}</b>
+        <button class="btn primary tk-plus" data-action="toep-plus" data-i="${i}" aria-label="1 strafpunt erbij voor ${n}"${stop ? ' disabled' : ''}>+</button></div>
+      <div class="tk-cnt klein"><button class="btn ghost tk-min" data-action="toep-klein" data-i="${i}" data-d="-1" aria-label="1 punt eraf in het kleine spelersklassement bij ${n}"${kl && !stop ? '' : ' disabled'}>−</button>
+        <b class="tk-pts num">${kl}</b>
+        <button class="btn ghost tk-plus" data-action="toep-klein" data-i="${i}" data-d="1" aria-label="1 punt erbij in het kleine spelersklassement voor ${n}"${stop ? ' disabled' : ''}>+</button></div></div>`;
   };
   return `<div class="toep-top">
       <button class="btn ghost sm" data-action="toep-end">${icon('back')}Afsluiten</button>
@@ -700,7 +702,8 @@ function toepBoard(c) {
         <div class="btn-row"><button class="btn primary" data-action="toep-again">Opnieuw spelen</button><button class="btn ghost" data-action="toep-end">Nieuw potje</button></div></div>`
       : ''}
     ${fx && T.isArmoede(p, fx) ? `<div class="toep-fx" role="status"><span>Armoede!</span><b>${esc(fx.naam)}</b></div>` : ''}
-    <div class="toep-rows"><div class="tk-kop small muted"><span>Speler</span><span>Strafpunten</span><span>Kleine spelers&shy;klassement</span></div>${p.spelers.map(row).join('')}</div>
+    <div class="toep-rows"><div class="tk-kop small muted"><span>Speler</span><span>Strafpunten</span><span>Kleine spelers&shy;klassement</span></div>${p.spelers.map(row).join('')}
+      ${!p.klaar && p.spelers.length < T.MAX_SPELERS ? `<button class="btn ghost toep-join" data-action="toep-join-open">${icon('plus')}Speler toevoegen</button>` : ''}</div>
     <p class="muted small toep-uitleg">Het kleine spelersklassement staat los van de strafpunten (die bepalen wie het potje wint). Het telt het hele potje door, na 999 weer 0. Wat 5 punten betekenen, regelen jullie aan tafel.</p>
     ${p.klaar ? '' : `<div class="toep-bar">
       <button class="btn toep-toep" data-action="toep-toep">TOEP!</button>
@@ -709,7 +712,17 @@ function toepBoard(c) {
 }
 function pageToepen(c, tab = '') {
   if (tab !== '') return null;
-  return page(c, { sec: 'kantine', active: 'toepen', title: 'Toepen', back: 'kantine', body: c.toep.potje ? toepBoard(c) : toepSetup(c) });
+  return page(c, { sec: 'kantine', active: 'toepen', title: 'Toepen', back: 'kantine', bare: !!c.toep.potje, body: c.toep.potje ? toepBoard(c) : toepSetup(c) });
+}
+// Speler toevoegen tijdens een potje: begint op 0 strafpunten en 0 in het kleine spelersklassement.
+export function toepJoinSheet(c) {
+  const p = c.toep.potje, team = [...new Set(players(c).map((m) => m.first_name))].filter((n) => !p.spelers.some((s) => s.naam.toLowerCase() === n.toLowerCase())).slice(0, 16);
+  return `<div class="sheet-body"><div class="sheet-head"><div class="grow"><h2>Speler toevoegen</h2><div class="muted small">Doet mee vanaf nu en begint op 0.</div></div></div>
+    <form data-form="toep-join" class="toep-add" novalidate><label class="sr-only" for="toep-join-naam">Naam</label>
+      <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+      <button class="btn primary" type="submit">Toevoegen</button></form>
+    ${team.length ? `<p class="muted small m0">Het team: tik om toe te voegen</p><div class="chips">${team.map((n) => `<button data-action="toep-join" data-naam="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
 }
 export const toepSettings = (c) => `<div class="sheet-body" data-toep-settings><div class="sheet-head"><div class="grow"><h2>Instellingen</h2><div class="muted small">Gelden direct, ook voor dit potje.</div></div></div>
   ${toepOptions(c.toep.setup)}<button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
