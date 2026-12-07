@@ -43,3 +43,34 @@ assert.equal(S.lastMatch(D).id, 'w13');
 const ag = S.agenda(D);
 assert.ok(ag.every((a, i) => !i || ag[i - 1].datum <= a.datum), 'agenda op datum');
 console.log('stats.test: alles goed');
+
+// ── Opstelling: voorstel en wissels ──
+{
+  const F = ['K', 'LA', 'CVL', 'CVR', 'RA', 'ML', 'MC', 'MR', 'LB', 'SP', 'RB'];
+  const v = S.proposeLineup(F, [
+    { key: 'a', pos1: 'K', pos2: 'SP' }, { key: 'b', pos1: 'K', pos2: 'CV' }, { key: 'c', pos1: 'K', pos2: 'CV' },
+    { key: 'd', pos1: 'CV', pos2: 'M' }, { key: 'e', pos1: 'M', pos2: 'K' }, { key: 'f', pos1: null, pos2: null },
+  ]);
+  assert.deepEqual(v, { K: 'a', CVL: 'd', ML: 'e', CVR: 'b' }, '1e keus voor, dan 2e keus, rest open');
+  assert.ok(!Object.values(v).includes('c') && !Object.values(v).includes('f'), 'past nergens: bank');
+  assert.deepEqual(S.periodAt([{ K: 'a' }, null, { K: 'b' }, null], 3), { K: 'b' }, 'lege periode = vorige');
+  assert.deepEqual(S.periodAt([{ K: 'a' }, null, null, null], 1), { K: 'a' });
+  const s = S.subsBetween({ K: 'a', SP: 'b', LB: 'c' }, { K: 'a', SP: 'x', LB: 'b', RB: 'y' }, F);
+  assert.deepEqual(s.wissels, [{ plek: 'SP', in: 'x', uit: 'c' }], 'b schoof door naar LB: x komt in voor c');
+  assert.deepEqual(s.erin, [{ plek: 'RB', key: 'y' }], 'y vult een lege plek');
+  assert.deepEqual(s.eruit, []);
+  assert.deepEqual(s.verschoven, [{ key: 'b', naar: 'LB', van: 'SP' }]);
+  assert.deepEqual(S.subsBetween({ SP: 'b' }, { SP: 'x' }, F).wissels, [{ plek: 'SP', in: 'x', uit: 'b' }]);
+}
+console.log('stats.test opstelling: alles goed');
+{
+  const v = { K: 'a', SP: 'b' };
+  assert.deepEqual(S.moveInLineup(v, { slot: 'K' }, { slot: 'SP' }), { K: 'b', SP: 'a' }, 'ruilen');
+  assert.deepEqual(S.moveInLineup(v, { slot: 'K' }, { slot: 'LB' }), { SP: 'b', LB: 'a' }, 'naar lege plek');
+  assert.deepEqual(S.moveInLineup(v, { key: 'c' }, { slot: 'SP' }), { K: 'a', SP: 'c' }, 'van de bank erin');
+  assert.deepEqual(S.moveInLineup(v, { key: 'a' }, { slot: 'SP' }), { SP: 'a' }, 'nooit twee keer op het veld');
+  assert.deepEqual(S.moveInLineup(v, { slot: 'K' }, { bench: true }), { SP: 'b' }, 'naar de bank');
+  assert.deepEqual(S.moveInLineup(v, { key: 'c' }, { bench: true }), v, 'bank naar bank: niets');
+  assert.deepEqual(v, { K: 'a', SP: 'b' }, 'origineel blijft');
+}
+console.log('stats.test zetten: alles goed');

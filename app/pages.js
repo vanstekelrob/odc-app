@@ -204,6 +204,13 @@ function matchCard(c, id, tab = '') {
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
       ${coachBar(c, gespeeld ? ['Uitslag wijzigen', 'Doelpunt toevoegen', 'Verslag schrijven'] : ['Verplaatsen', 'Afgelasten', 'Verzameltijd'])}`;
+  } else if (tab === 'opstelling' && !gespeeld) {
+    // Nog te spelen: de opstelling van de trainer (4 periodes); spelers zien hem pas als hij definitief is.
+    const saved = c.lu.team[w.id];
+    body = saved && (saved.definitief || c.canEdit)
+      ? `<p class="muted small">${saved.definitief ? 'Definitief' : 'Concept, alleen zichtbaar voor spelercoach en coach'}</p>${lineupEditor(c, `team:${w.id}`, saved.periodes, { edit: false })}`
+      : empty('De opstelling is nog niet definitief.', 'field');
+    if (c.canEdit && w.id === S.nextMatch(c.D)?.id) body += `<a class="btn primary block" href="#/opstelling/wedstrijd">${icon('edit')}Opstelling maken of wijzigen</a>`;
   } else if (tab === 'opstelling') {
     if (!w.gepubliceerd) body = empty('De opstelling is nog niet gepubliceerd.', 'field');
     else {
@@ -631,8 +638,10 @@ function pagePolls(c) {
 }
 
 // ═════════ MELDINGEN ═════════
+const needsPositions = (c) => (c.me.role === 'speler' || c.me.role === 'spelercoach') && !c.me.pos1;
 export function notifications(c) {
   const out = [];
+  if (needsPositions(c)) out.push({ id: 'posities', ic: 'field', t: 'Kies je 1e en 2e positie in je profiel', href: 'profiel', d: c.today });
   const next = S.nextMatch(c.D);
   const tr = upcoming(c).find((a) => a.soort === 'training' && !myReaction(c, a));
   if (tr) out.push({ id: `aanw-${tr.id}`, ic: 'calendar', t: `Geef je aanwezigheid door voor de training van ${dShort(tr.datum)}`, href: 'agenda', d: c.D.vandaag });
@@ -787,6 +796,7 @@ export function portaal(c) {
   const home = resolveHome(c, c.home);
   const pin = pinned(c);
   return `<h1 class="sr-only">Home</h1>
+    ${needsPositions(c) ? `<a class="pinned" href="#/profiel">${icon('field')}<span class="grow"><b>Kies je posities</b><span class="small">Geef in je profiel je 1e en 2e positie op; daarmee begint de opstelling.</span></span></a>` : ''}
     ${pin ? `<a class="pinned" href="#/nieuws">${icon('news')}<span class="grow"><b>${esc(pin.titel)}</b><span class="small">${esc(pin.tekst)}</span></span></a>` : ''}
     <div class="portal">${home.map((k, i) => widget(c, k, i, c.editHome)).join('')}</div>
     <div class="portal-foot">${c.editHome
@@ -825,7 +835,7 @@ export function sectionRoute(c, r) {
   switch (a) {
     case 'wedstrijden': return one(b === 'programma' ? listProgramma(c) : b ? null : hubWedstrijden(c));
     case 'wedstrijd': return one(matchCard(c, b, x ?? ''));
-    case 'opstelling': { const n = S.nextMatch(c.D) ?? S.lastMatch(c.D); return n ? { redirect: `#/wedstrijd/${n.id}/opstelling` } : null; }
+    case 'opstelling': return one(pageOpstelling(c, b ?? ''));
     case 'statistieken': return one(hubStatistieken(c));
     case 'competitie': return one(pageCompetitie(c));
     case 'topscorers': case 'assists': return one(pageRanking(c, a));
@@ -851,6 +861,113 @@ export function sectionRoute(c, r) {
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
   activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', transfers: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
 const navSec = (a) => NAV_OF[a] ?? a;
+
+// ═════════ OPSTELLING MAKEN (iedereen: eigen opstelling; spelercoach/coach: de echte voor de volgende wedstrijd) ═════════
+const PERIODES = ['Begin', 'Wissel 1', 'Wissel 2', 'Wissel 3'];
+const PERIODE_LANG = ['Begin wedstrijd', 'Wisselbeurt 1', 'Wisselbeurt 2', 'Wisselbeurt 3'];
+const POS_LABEL = Object.fromEntries(S.POSITIES);
+const gasten = (c) => c.members.filter((m) => m.role === 'gast');
+const keyOf = (m) => m.username ?? `gast:${m.first_name.match(/(\d+)$/)?.[1]}`;
+
+// Start: het voorstel uit de voorkeursposities van wie Aanwezig zei voor de volgende wedstrijd (op naam bij dezelfde keus).
+function startLineup(c) {
+  const w = S.nextMatch(c.D);
+  const ja = players(c).filter((m) => w?.reacties[m.username] === 'ja').sort((a, b) => fullName(a).localeCompare(fullName(b), 'nl'));
+  return [S.proposeLineup(c.D.formatie, ja.map((m) => ({ key: m.username, pos1: m.pos1, pos2: m.pos2 }))), null, null, null];
+}
+export const freshLineup = (c) => startLineup(c);
+// Wat er op het scherm staat: niet-opgeslagen wijzigingen, anders het opgeslagen, anders het voorstel.
+export function lineupDraft(c, key) {
+  if (c.luDraft[key]) return c.luDraft[key];
+  const saved = key === 'mine' ? c.lu.mine : c.lu.team[key.slice(5)]?.periodes;
+  return saved ?? startLineup(c);
+}
+
+function subsList(c, periodes) {
+  const rows = [];
+  for (let i = 1; i < 4; i++) {
+    const d = S.subsBetween(S.periodAt(periodes, i - 1), S.periodAt(periodes, i), c.D.formatie);
+    const items = [
+      ...d.wissels.map((x) => `<div class="row static">${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(sn(c, x.in))} <span class="muted">voor</span> <span class="out">▼</span> ${esc(sn(c, x.uit))}</span><span class="muted small">${esc(x.plek)}</span></span></div>`),
+      ...d.erin.map((x) => `<div class="row static">${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(sn(c, x.key))}</span><span class="muted small">erin op ${esc(x.plek)} (plek was leeg)</span></span></div>`),
+      ...d.eruit.map((x) => `<div class="row static">${icon('swap')}<span class="grow"><span class="name"><span class="out">▼</span> ${esc(sn(c, x.key))}</span><span class="muted small">eruit, ${esc(x.plek)} blijft leeg</span></span></div>`),
+      ...d.verschoven.map((x) => `<div class="row static">${icon('field')}<span class="grow"><span class="name">${esc(sn(c, x.key))}</span><span class="muted small">schuift van ${esc(x.van)} naar ${esc(x.naar)}</span></span></div>`),
+    ];
+    rows.push(`${h2(PERIODE_LANG[i])}${items.length ? `<div class="list">${items.join('')}</div>` : '<p class="muted small m0">Geen wissels.</p>'}`);
+  }
+  return rows.join('');
+}
+
+// Het veld: in de editor zijn de plekken knoppen (tikken of slepen), anders alleen weergave.
+function luPitch(c, veld, edit, sel) {
+  return `<div class="pitch${edit ? ' edit' : ''}"${edit ? '' : ' role="img" aria-label="Opstelling"'}>
+    <i class="pl-line"></i><i class="pl-circle"></i><i class="pl-box pl-top"></i><i class="pl-box pl-bot"></i>
+    ${c.D.formatie.map((p) => {
+      const k = veld[p], inner = k ? `${av(c, k, 'pl-av')}<span class="pl-n">${esc(sn(c, k))}</span>` : `<span class="pl-empty">${esc(p)}</span><span class="pl-n">leeg</span>`;
+      return edit ? `<button type="button" class="pl p-${p}${sel?.slot === p ? ' sel' : ''}" data-pick data-slot="${p}" aria-label="${esc(p)}: ${esc(k ? nm(c, k) : 'leeg')}">${inner}</button>`
+        : `<span class="pl p-${p}">${inner}</span>`;
+    }).join('')}
+  </div>`;
+}
+
+function luBench(c, veld, edit, sel) {
+  const w = S.nextMatch(c.D), op = new Set(Object.values(veld));
+  const groups = [['Aanwezig', 'ja'], ['Geen reactie', undefined], ['Afwezig', 'nee']].map(([t, r]) =>
+    [t, players(c).filter((m) => w?.reacties[m.username] === r)]);
+  groups.push(['Gastplekken', gasten(c)]);
+  const chip = (m) => {
+    const k = keyOf(m), cls = w?.reacties[k] === 'nee' ? ' nee' : '';
+    const inner = `${c.avatar(m, 'sm')}<span>${esc(shortName(m, c.members))}</span>${m.pos1 ? `<span class="pos">${esc(m.pos1)}/${esc(m.pos2)}</span>` : ''}`;
+    return edit ? `<button type="button" class="bench${cls}${sel?.key === k && !sel.slot ? ' sel' : ''}" data-pick data-key="${esc(k)}" aria-label="${esc(fullName(m))}">${inner}</button>`
+      : `<span class="bench${cls}">${inner}</span>`;
+  };
+  return groups.map(([t, l]) => { const rest = l.filter((m) => !op.has(keyOf(m))); return rest.length ? `${h2(t, ` <span class="muted">(${rest.length})</span>`)}<div class="benchrow">${rest.map(chip).join('')}</div>` : ''; }).join('');
+}
+
+// Editor of weergave van een opstelling met 4 periodes.
+export function lineupEditor(c, key, periodes, { edit, buttons = '' }) {
+  const per = Number(c.ui.per ?? 0), veld = S.periodAt(periodes, per), sel = edit && c.luSel?.lu === key ? c.luSel : null;
+  const zelfde = per > 0 && !periodes[per];
+  return `<div data-lu="${esc(key)}">
+    ${chips('per', String(per), PERIODES.map((l, i) => [String(i), l]))}
+    <p class="muted small m0">${esc(PERIODE_LANG[per])}${zelfde ? ' · zelfde als de vorige periode' : ''} · 4-3-3${edit ? ' · tik op twee spelers om te ruilen, of sleep' : ''}</p>
+    ${luPitch(c, veld, edit, sel)}
+    ${edit && per > 0 && !zelfde ? `<button class="btn ghost sm" data-action="lu-reset" data-per="${per}">Zelfde als ${esc(PERIODE_LANG[per - 1].toLowerCase())}</button>` : ''}
+    <div class="lu-bench"${edit ? ' data-pick data-bench' : ''}>${luBench(c, veld, edit, sel)}</div>
+    ${buttons}
+    ${h2('Wissels')}${subsList(c, periodes)}
+  </div>`;
+}
+
+function pageOpstelling(c, tab) {
+  const w = S.nextMatch(c.D);
+  let body;
+  if (tab === '') {
+    const dirty = !!c.luDraft.mine;
+    body = `<p class="muted small">Jouw eigen opstelling om mee te schuiven. Alleen jij ziet hem; hij blijft bewaard.</p>
+      ${lineupEditor(c, 'mine', lineupDraft(c, 'mine'), { edit: true, buttons: `<div class="btn-row start">
+        <button class="btn primary" data-action="lu-save" data-key="mine"${dirty ? '' : ' disabled'}>${dirty ? 'Opslaan' : 'Opgeslagen'}</button>
+        <button class="btn ghost" data-action="lu-new" data-key="mine">Opnieuw beginnen</button></div>` })}`;
+  } else if (tab === 'wedstrijd') {
+    if (!w) body = empty('Er is geen volgende wedstrijd.', 'field');
+    else {
+      const key = `team:${w.id}`, saved = c.lu.team[w.id], dirty = !!c.luDraft[key];
+      const head = `<div class="card between"><span><b>${esc(w.odcThuis ? 'Thuis' : 'Uit')} tegen ${esc(teamShort(w.tegenstander))}</b><br><span class="muted small">${esc(dLong(w.datum))}</span></span>
+        ${saved?.definitief ? badge('blue', 'Definitief') : saved ? badge('grey', 'Concept') : badge('grey', 'Nog niet opgeslagen')}</div>`;
+      if (c.canEdit) {
+        body = `${head}<p class="muted small">Concept zien alleen spelercoaches en coaches. Definitief staat voor iedereen op de wedstrijdkaart.</p>
+          ${lineupEditor(c, key, lineupDraft(c, key), { edit: true, buttons: `${dirty ? '<p class="small m0"><b class="red">Niet opgeslagen wijzigingen</b></p>' : ''}<div class="btn-row start">
+            <button class="btn ghost" data-action="lu-save" data-key="${key}" data-def="0">Opslaan als concept</button>
+            <button class="btn primary" data-action="lu-save" data-key="${key}" data-def="1">Opslaan als definitief</button>
+            <button class="btn ghost" data-action="lu-new" data-key="${key}">Opnieuw (voorstel)</button></div>` })}`;
+      } else {
+        body = `${head}${saved?.definitief ? lineupEditor(c, key, saved.periodes, { edit: false }) : empty('De trainer heeft de opstelling nog niet definitief gemaakt.', 'field')}`;
+      }
+    }
+  } else return null;
+  return page(c, { sec: 'wedstrijden', active: 'opstelling', title: 'Opstelling', back: 'wedstrijden',
+    body: `${tabs('opstelling', tab, [['', 'Mijn opstelling'], ['wedstrijd', 'Volgende wedstrijd']])}${body}` });
+}
 
 // Alleen veld en bank opnieuw tekenen bij het schuiven over de tijdlijn (de schuif zelf blijft staan).
 export function lineupHtml(c, id, minute) {

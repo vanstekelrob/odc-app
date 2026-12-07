@@ -136,3 +136,55 @@ export function rideCounts(D) {
   for (const w of D.wedstrijden) for (const k of w.rijders) m.set(k, (m.get(k) ?? 0) + 1);
   return m;
 }
+
+// ───────── Opstelling met 4 periodes (begin, wisselbeurt 1-3) ─────────
+// Voorkeursposities (8 keuzes) en de plekken van de 4-3-3 die ze vullen.
+export const POSITIES = [['K', 'Keeper'], ['LA', 'Linksachter'], ['CV', 'Centrale verdediger'], ['RA', 'Rechtsachter'],
+  ['M', 'Middenvelder'], ['LB', 'Linksbuiten'], ['SP', 'Spits'], ['RB', 'Rechtsbuiten']];
+const GROEP = { K: 'K', LA: 'LA', CVL: 'CV', CVR: 'CV', RA: 'RA', ML: 'M', MC: 'M', MR: 'M', LB: 'LB', SP: 'SP', RB: 'RB' };
+
+// Voorstel: iedereen eerst op zijn 1e keus, wie daar niet meer past op zijn 2e keus; lege plekken blijven open.
+// spelers: [{ key, pos1, pos2 }] in volgorde van voorrang (wie eerder staat, gaat voor bij dezelfde keus).
+export function proposeLineup(formatie, spelers) {
+  const veld = {}, geplaatst = new Set();
+  for (const keus of ['pos1', 'pos2']) {
+    for (const p of spelers) {
+      if (geplaatst.has(p.key) || !p[keus]) continue;
+      const plek = formatie.find((s) => GROEP[s] === p[keus] && !veld[s]);
+      if (plek) { veld[plek] = p.key; geplaatst.add(p.key); }
+    }
+  }
+  return veld;
+}
+
+// Periode i zonder eigen invulling = zelfde als de vorige.
+export const periodAt = (periodes, i) => { for (let k = i; k >= 0; k--) if (periodes[k]) return periodes[k]; return {}; };
+
+// Wie wisselt voor wie tussen twee periodes. Op dezelfde plek: "in voor uit"; verder losse wissels en positiewissels.
+export function subsBetween(voor, na, formatie) {
+  const opVeld = (v) => new Set(Object.values(v));
+  const voorSet = opVeld(voor), naSet = opVeld(na);
+  const wissels = [], erin = [], eruit = [], verschoven = [];
+  for (const s of formatie) {
+    const a = voor[s], b = na[s];
+    if (a === b) continue;
+    const bNieuw = b && !voorSet.has(b), aWeg = a && !naSet.has(a);
+    if (bNieuw && aWeg) wissels.push({ plek: s, in: b, uit: a });
+    else { if (bNieuw) erin.push({ plek: s, key: b }); if (aWeg) eruit.push({ plek: s, key: a }); }
+    if (b && voorSet.has(b)) verschoven.push({ key: b, naar: s, van: formatie.find((x) => voor[x] === b) });
+  }
+  // Wie op een andere plek inviel dan waar iemand eruit ging (er schoof iemand door): toch "in voor uit", op volgorde.
+  while (erin.length && eruit.length) { const i = erin.shift(), u = eruit.shift(); wissels.push({ plek: i.plek, in: i.key, uit: u.key }); }
+  return { wissels, erin, eruit, verschoven };
+}
+
+// Eén zet in de editor. van/naar: { slot } (plek op het veld), { key } (speler op de bank) of { bench: true } (de bank).
+// Plek → plek ruilt; bank → plek zet erin (wie er stond gaat naar de bank); plek → bank haalt eruit.
+export function moveInLineup(veld, van, naar) {
+  const v = { ...veld };
+  const zet = (s, k) => { if (k) v[s] = k; else delete v[s]; };
+  if (van.slot && naar.slot) { const a = v[van.slot], b = v[naar.slot]; zet(van.slot, b); zet(naar.slot, a); }
+  else if (van.key && naar.slot) { for (const s of Object.keys(v)) if (v[s] === van.key) delete v[s]; v[naar.slot] = van.key; }
+  else if (van.slot && (naar.bench || naar.key)) delete v[van.slot];
+  return v;
+}

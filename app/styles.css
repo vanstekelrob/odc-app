@@ -390,6 +390,21 @@ progress.bar.grey::-moz-progress-bar { background: #94A3B8; }
 .bench .avatar { border: 2px solid var(--blue); }
 .bench.nee .avatar { border-color: var(--red); opacity: .7; }
 
+/* Opstelling maken: plekken en bankspelers zijn knoppen (tikken of slepen) */
+button.pl, button.bench { border: 0; background: none; padding: 0; cursor: pointer; font: inherit; color: inherit; touch-action: none; user-select: none; -webkit-user-select: none; }
+button.pl { min-height: var(--tap); }
+button.pl:focus-visible, button.bench:focus-visible { outline: 3px solid #fff; outline-offset: 2px; border-radius: 8px; }
+.pl-empty {
+  width: 38px; height: 38px; border-radius: 50%; border: 2px dashed rgba(255, 255, 255, .8); display: grid; place-items: center;
+  color: #fff; font-size: .625rem; font-weight: 700; background: rgba(0, 0, 0, .12);
+}
+.pl.sel .avatar.pl-av, .pl.sel .pl-empty { outline: 3px solid var(--gold); outline-offset: 2px; }
+.bench.sel .avatar { outline: 3px solid var(--gold); outline-offset: 2px; }
+.bench .pos { font-size: .625rem; font-weight: 700; color: var(--muted); }
+.lu-bench { min-height: 60px; }
+.dragging { opacity: .35; }
+.drag-ghost { position: fixed; left: 0; top: 0; width: 40px; height: 40px; pointer-events: none; z-index: 50; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
+
 /* Overige bouwstenen */
 .coachbar { margin-top: 20px; padding: 12px; border: 1px dashed #CBD5E1; border-radius: 12px; display: grid; gap: 8px; }
 .kicker-dark { display: block; font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }

@@ -6,7 +6,8 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml } from './pages.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup } from './pages.js';
+import { periodAt, moveInLineup, POSITIES } from './stats.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
@@ -16,7 +17,7 @@ const sheet = document.getElementById('sheet');
 const USERNAME = /^[a-z0-9._-]{3,20}$/;
 const MIN_PASSWORD = 8;
 const ROLE_LABEL = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
-const MEMBER_COLS = 'id,user_id,username,role,is_admin,first_name,infix,last_name,nickname,photo_path,must_change_password,archived_at,created_at,is_hidden';
+const MEMBER_COLS = 'id,user_id,username,role,is_admin,first_name,infix,last_name,nickname,photo_path,must_change_password,archived_at,created_at,is_hidden,pos1,pos2';
 
 const state = {
   session: null, me: null, team: null, members: [],
@@ -31,6 +32,9 @@ const state = {
   read: new Set(),          // gelezen meldingen (alleen op dit apparaat)
   lastRoute: null,
   oauthError: null,         // foutmelding na terugkomst van Google
+  lu: { mine: null, team: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
+  luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'team:<wedstrijd>'
+  luSel: null,              // gekozen plek of speler bij tikken
 };
 
 
@@ -114,6 +118,10 @@ async function boot() {
   document.addEventListener('click', onClick);
   document.addEventListener('submit', onSubmit);
   document.addEventListener('change', onChange);
+  document.addEventListener('pointerdown', onPointerDown);
+  document.addEventListener('pointermove', onPointerMove);
+  document.addEventListener('pointerup', onPointerUp);
+  document.addEventListener('pointercancel', onPointerCancel);
   document.addEventListener('input', onInput);
   await start();
 }
@@ -152,13 +160,15 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
     sb.from('member_prefs').select('home').maybeSingle().then(({ data, error }) => { if (error) console.warn(error); return data; }),
     sb.from('attendance').select('member_id,activiteit_id,status').then(must),
     sb.from('activities').select('id,soort,titel,datum,tijd,locatie,afgelast,reeks').order('datum').order('tijd').then(must),
+    sb.from('team_lineups').select('wedstrijd_id,periodes,definitief').then(must),
+    sb.from('my_lineups').select('periodes').maybeSingle().then(must),
   ]);
   state.team = team;
   state.home = prefs?.home ?? null;
@@ -168,6 +178,7 @@ async function loadCore() {
   state.demo.activiteiten = activities.map((a) => ({ ...a, tijd: a.tijd?.slice(0, 5) ?? null,
     start: new Date(`${a.datum}T${a.tijd ?? '23:59'}`).getTime(), reacties: {} }));
   applyAttendance(attendance);
+  applyLineups(teamLineups, myLineup);
   await loadPhotos();
 }
 
@@ -297,6 +308,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, editHome: state.editHome, read: state.read, today: localDate(),
+    lu: state.lu, luDraft: state.luDraft, luSel: state.luSel,
   };
 }
 
@@ -376,6 +388,7 @@ function viewProfile() {
         <button class="btn primary" type="submit">Opslaan</button>
       </form>
     </div>
+    ${m.role === 'speler' || m.role === 'spelercoach' ? positionsCard(m) : ''}
     ${googleCard()}
     <div class="card">
       <form data-form="password" novalidate>
@@ -386,6 +399,18 @@ function viewProfile() {
       </form>
     </div>
     <div class="actions"><button class="btn ghost block" data-action="logout">Uitloggen</button></div>`;
+}
+
+function positionsCard(m) {
+  const sel = (name, cur) => `<select name="${name}" required><option value="">Kies…</option>${POSITIES.map(([v, l]) => `<option value="${v}"${cur === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  return `<div class="card">
+    <form data-form="positions" novalidate>
+      <h2 class="form-title">Voorkeursposities</h2>
+      <p class="muted small m0">De opstelling begint met een voorstel: eerst op je 1e keus, is die plek bezet dan op je 2e keus. De trainer kan je altijd ergens anders neerzetten.</p>
+      <div class="field-row"><label>1e keus ${sel('pos1', m.pos1)}</label><label>2e keus ${sel('pos2', m.pos2)}</label></div>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">Posities opslaan</button>
+    </form></div>`;
 }
 
 // Alleen de gebruiker zelf ziet zijn Google-adres (uit de eigen sessie, niet uit de database-tabellen).
@@ -490,6 +515,8 @@ const LOG_TEXT = {
   activiteit_gewijzigd: (a, _t, d) => `${a} wijzigde ${d.titel} (${d.datum})`,
   activiteit_afgelast: (a, _t, d) => `${a} gelastte ${d.titel} van ${d.datum} af`,
   activiteit_terug: (a, _t, d) => `${a} liet ${d.titel} van ${d.datum} toch doorgaan`,
+  opstelling_definitief: (a, _t, d) => `${a} maakte de opstelling voor wedstrijd ${d.wedstrijd} definitief`,
+  opstelling_concept: (a, _t, d) => `${a} zette de opstelling voor wedstrijd ${d.wedstrijd} terug naar concept`,
   verwijderd: (a, _t, d) => `${a} verwijderde het account van ${d.naam ?? 'iemand'} definitief`,
 };
 function viewLog() {
@@ -539,7 +566,28 @@ const ACTIONS = {
   },
   'logout': async (el) => { await busy(el, async () => must(await sb.auth.signOut())); },
   // ── Pagina's (voorbeelddata: wijzigingen blijven in dit scherm) ──
-  'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; render(); },
+  'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; if (el.dataset.k === 'per') state.luSel = null; render(); },
+  // ── Opstelling ──
+  'lu-save': async (el) => {
+    const key = el.dataset.key, def = el.dataset.def === '1';
+    if (def && !confirm('Opslaan als definitief? Dan ziet iedereen deze opstelling op de wedstrijdkaart.')) return;
+    const periodes = lineupDraft(ctx(), key);
+    const ids = periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, k]) => [s, idOfKey(k)]).filter(([, id]) => id)) : null));
+    const ok = await busy(el, async () => {
+      if (key === 'mine') must(await sb.rpc('save_my_lineup', { p_periodes: ids }));
+      else must(await sb.rpc('save_team_lineup', { p_wedstrijd: key.slice(5), p_periodes: ids, p_definitief: def }));
+      return true;
+    });
+    if (!ok) return;
+    if (key === 'mine') state.lu.mine = periodes; else { state.lu.team[key.slice(5)] = { periodes, definitief: def }; applyLineupToMatch(key.slice(5)); }
+    delete state.luDraft[key]; state.luSel = null;
+    render(); toast(key === 'mine' ? 'Opgeslagen' : def ? 'Definitief: staat op de wedstrijdkaart' : 'Opgeslagen als concept');
+  },
+  'lu-new': (el) => { state.luDraft[el.dataset.key] = freshLineup(ctx()); state.ui.per = '0'; state.luSel = null; render(); },
+  'lu-reset': (el) => {
+    const key = el.closest('[data-lu]').dataset.lu, d = structuredClone(lineupDraft(ctx(), key));
+    d[Number(el.dataset.per)] = null; state.luDraft[key] = d; render();
+  },
   'react': async (el) => {
     const a = findActivity(el.dataset.id);
     if (!a || a.reacties[state.me.username] === el.dataset.v) return;
@@ -638,6 +686,68 @@ const ACTIONS = {
   },
 };
 
+// ── Opstellingen: in de database staan member-id's, in de app gebruikersnamen ('gast:N' voor gastplekken) ──
+const keyOfMember = (m) => m.username ?? (m.role === 'gast' ? `gast:${m.first_name.match(/(\d+)$/)?.[1]}` : null);
+const idOfKey = (k) => state.members.find((m) => keyOfMember(m) === k && !m.archived_at)?.id ?? null;
+function toKeys(periodes) {
+  const key = new Map(state.members.filter((m) => !m.archived_at).map((m) => [m.id, keyOfMember(m)]));
+  return periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, id]) => [s, key.get(id)]).filter(([, k]) => k)) : null));
+}
+// De definitieve opstelling van de trainer is "gepubliceerd" voor de wedstrijdkaart, het hub-paneel en het homepage-vak.
+function applyLineupToMatch(id) {
+  const w = state.demo.wedstrijden.find((x) => x.id === id);
+  if (!w || w.status === 'gespeeld') return;
+  const t = state.lu.team[id];
+  w.gepubliceerd = !!t?.definitief; w.basis = t?.definitief ? periodAt(t.periodes, 0) : {};
+}
+function applyLineups(teamRows, mine) {
+  state.lu = { mine: mine ? toKeys(mine.periodes) : null, team: Object.fromEntries(teamRows.map((r) => [r.wedstrijd_id, { periodes: toKeys(r.periodes), definitief: r.definitief }])) };
+  for (const w of state.demo.wedstrijden) applyLineupToMatch(w.id);
+}
+
+// Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.
+function luMove(luKey, van, naar) {
+  const per = Number(state.ui.per ?? 0), d = structuredClone(lineupDraft(ctx(), luKey));
+  d[per] = moveInLineup(periodAt(d, per), van, naar);
+  state.luDraft[luKey] = d; state.luSel = null; render();
+}
+const pickOf = (el) => (el.dataset.slot ? { slot: el.dataset.slot } : el.dataset.key ? { key: el.dataset.key } : { bench: true });
+function luPick(el) {
+  const luKey = el.closest('[data-lu]').dataset.lu, t = pickOf(el), s = state.luSel;
+  if (!s || s.lu !== luKey) { state.luSel = t.bench ? null : { ...t, lu: luKey }; return render(); }
+  if ((t.slot && t.slot === s.slot) || (t.key && t.key === s.key)) { state.luSel = null; return render(); }
+  if (s.key && !t.slot) { state.luSel = t.key ? { ...t, lu: luKey } : null; return render(); } // bank → bank: andere keuze
+  if (s.slot && t.key) return luMove(luKey, t, { slot: s.slot });
+  return luMove(luKey, s.slot ? { slot: s.slot } : { key: s.key }, t);
+}
+let drag = null, skipClick = false;
+function onPointerDown(e) {
+  const el = e.target.closest('[data-lu] [data-pick]');
+  if (!el || e.button > 0 || (!el.dataset.key && !(el.dataset.slot && el.querySelector('.pl-av')))) return;
+  drag = { el, x: e.clientX, y: e.clientY, ghost: null, id: e.pointerId };
+}
+function onPointerMove(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  if (!drag.ghost) {
+    if (Math.hypot(e.clientX - drag.x, e.clientY - drag.y) < 8) return;
+    drag.ghost = drag.el.querySelector('.avatar').cloneNode(true);
+    drag.ghost.classList.add('drag-ghost'); document.body.append(drag.ghost);
+    drag.el.classList.add('dragging');
+  }
+  drag.ghost.style.transform = `translate(${e.clientX - 20}px, ${e.clientY - 20}px)`;
+}
+function onPointerUp(e) {
+  if (!drag || e.pointerId !== drag.id) return;
+  const d = drag; drag = null;
+  if (!d.ghost) return;
+  d.ghost.remove(); d.el.classList.remove('dragging'); skipClick = true; setTimeout(() => { skipClick = false; }, 0);
+  const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-lu] [data-pick]');
+  const luKey = d.el.closest('[data-lu]')?.dataset.lu;
+  if (!target || !luKey || target.closest('[data-lu]').dataset.lu !== luKey || target === d.el) return;
+  luMove(luKey, pickOf(d.el), pickOf(target));
+}
+function onPointerCancel() { if (drag?.ghost) { drag.ghost.remove(); drag.el.classList.remove('dragging'); } drag = null; }
+
 // Opgeslagen aanwezigheid gaat boven de voorbeelddata (de activiteiten zelf zijn nog voorbeeld).
 const findActivity = (id) => [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === id);
 function applyAttendance(rows) {
@@ -680,6 +790,8 @@ async function copyText(text) {
 }
 
 function onClick(e) {
+  const pick = e.target.closest('[data-lu] [data-pick]');
+  if (pick && !e.target.closest('[data-action]')) { if (!skipClick) luPick(pick); return; }
   const el = e.target.closest('[data-action]');
   if (!el || !ACTIONS[el.dataset.action]) return;
   e.preventDefault();
@@ -729,6 +841,7 @@ async function onSubmit(e) {
   if (kind === 'force-password' || kind === 'password') return changePassword(form);
   if (kind === 'profile') return saveProfile(form);
   if (kind === 'activity') return saveActivity(form);
+  if (kind === 'positions') return savePositions(form);
 }
 
 async function login(form) {
@@ -818,6 +931,15 @@ async function saveActivity(form) {
   sheet.close();
   await busy(null, refresh);
   toast(id ? 'Opgeslagen' : n > 1 ? `${n} activiteiten toegevoegd` : 'Toegevoegd');
+}
+
+async function savePositions(form) {
+  const f = new FormData(form), p1 = f.get('pos1'), p2 = f.get('pos2');
+  if (!p1 || !p2) return formError(form, 'Kies een 1e en een 2e positie.');
+  if (p1 === p2) return formError(form, 'Kies twee verschillende posities.');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('set_my_positions', { p_pos1: p1, p_pos2: p2 })); return true; });
+  if (ok) { await busy(null, refresh); toast('Posities opgeslagen'); }
 }
 
 async function saveProfile(form) {
