@@ -1,13 +1,18 @@
 -- Verzoek Rob 2026-12-07:
 --   1. Een gele of rode kaart bij de uitslag geeft automatisch de boete Geel of Rood.
---   2. Polls: spelercoach/coach maakt een poll met een deadline; iedereen stemt en mag zijn stem wijzigen tot de deadline.
+--   2. De boetelijst aanpassen in de app (spelercoach/coach): bedrag of naam wijzigen, boete toevoegen of weghalen.
+--   3. Polls: spelercoach/coach maakt een poll met een deadline; iedereen stemt en mag zijn stem wijzigen tot de deadline.
 
 -- ───────── Kaartboetes ─────────
 -- Een boete die uit een kaart komt, onthoudt de wedstrijd; bij een nieuwe uitslag van die wedstrijd worden ze opnieuw gemaakt.
 alter table fines add column if not exists wedstrijd_id text;
+-- Welke boete bij een kaart hoort; die twee kunnen niet weg uit de lijst.
+alter table fine_types add column if not exists kaart text unique check (kaart in ('geel', 'rood'));
+update fine_types set kaart = 'geel' where id = 'b3' and kaart is null and not exists (select 1 from fine_types where kaart = 'geel');
+update fine_types set kaart = 'rood' where id = 'b4' and kaart is null and not exists (select 1 from fine_types where kaart = 'rood');
 create index if not exists fines_wedstrijd_idx on fines (wedstrijd_id) where wedstrijd_id is not null;
 
--- Zelfde als in 20261207001100, met aan het eind de kaartboetes (b3 = Geel, b4 = Rood uit de boetelijst).
+-- Zelfde als in 20261207001100, met aan het eind de kaartboetes (de boetes met kaart = geel/rood in de boetelijst).
 create or replace function set_match_result(p_wedstrijd text, p_voor int, p_tegen int, p_goals jsonb, p_kaarten jsonb default null) returns void
 language plpgsql volatile security definer set search_path = public, pg_temp as $$
 declare me uuid := require_editor(); g jsonb; i int := 0; d uuid; a uuid; k text;
@@ -66,7 +71,7 @@ begin
     select c.member_id, t.id, t.naam, t.bedrag, me, p_wedstrijd
     from match_cards c
     join members m on m.id = c.member_id and m.role in ('speler', 'spelercoach')
-    join fine_types t on t.id = case c.kleur when 'geel' then 'b3' else 'b4' end
+    join fine_types t on t.kaart = c.kleur
     where c.wedstrijd_id = p_wedstrijd
     order by c.nr;
   end if;
@@ -76,6 +81,44 @@ end $$;
 
 revoke execute on function set_match_result(text, int, int, jsonb, jsonb) from public, anon, authenticated;
 grant execute on function set_match_result(text, int, int, jsonb, jsonb) to authenticated;
+
+-- ───────── Boetelijst aanpassen ─────────
+-- p_id leeg = nieuwe boete (achteraan de lijst). Al uitgedeelde boetes houden hun naam en bedrag.
+create or replace function fine_type_save(p_id text, p_naam text, p_bedrag numeric) returns text
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare me uuid := require_editor(); n text := btrim(coalesce(p_naam, '')); old fine_types; new_id text;
+begin
+  if n = '' or length(n) > 60 then raise exception 'vul een naam in (hoogstens 60 tekens)'; end if;
+  if p_bedrag is null or p_bedrag <= 0 or p_bedrag > 500 then raise exception 'vul een bedrag in tussen € 0,01 en € 500'; end if;
+  if p_bedrag <> round(p_bedrag, 2) then raise exception 'een bedrag heeft hoogstens 2 cijfers achter de komma'; end if;
+  if exists (select 1 from fine_types where lower(naam) = lower(n) and id is distinct from p_id) then raise exception 'deze boete staat al in de lijst'; end if;
+  if nullif(p_id, '') is null then
+    select 'b' || (coalesce(max(substr(id, 2)::int), 0) + 1) into new_id from fine_types;
+    insert into fine_types (id, naam, bedrag, volgorde) values (new_id, n, p_bedrag, (select coalesce(max(volgorde), 0) + 1 from fine_types));
+    insert into audit_log (actor_id, action, details) values (me, 'boetelijst_nieuw', jsonb_build_object('boete', n, 'bedrag', p_bedrag));
+    return new_id;
+  end if;
+  select * into old from fine_types where id = p_id for update;
+  if old.id is null then raise exception 'deze boete bestaat niet (meer)'; end if;
+  update fine_types set naam = n, bedrag = p_bedrag where id = p_id;
+  insert into audit_log (actor_id, action, details)
+  values (me, 'boetelijst_gewijzigd', jsonb_build_object('boete', n, 'was', old.naam, 'bedrag', p_bedrag, 'was_bedrag', old.bedrag));
+  return p_id;
+end $$;
+
+create or replace function fine_type_delete(p_id text) returns void
+language plpgsql volatile security definer set search_path = public, pg_temp as $$
+declare me uuid := require_editor(); t fine_types;
+begin
+  select * into t from fine_types where id = p_id;
+  if t.id is null then raise exception 'deze boete bestaat niet (meer)'; end if;
+  if t.kaart is not null then raise exception 'de boete voor een gele of rode kaart kan niet weg (wel het bedrag aanpassen)'; end if;
+  delete from fine_types where id = p_id;
+  insert into audit_log (actor_id, action, details) values (me, 'boetelijst_weg', jsonb_build_object('boete', t.naam, 'bedrag', t.bedrag));
+end $$;
+
+revoke execute on function fine_type_save(text, text, numeric), fine_type_delete(text) from public, anon, authenticated;
+grant execute on function fine_type_save(text, text, numeric), fine_type_delete(text) to authenticated;
 
 -- ───────── Polls ─────────
 create table if not exists polls (

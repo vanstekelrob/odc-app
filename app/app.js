@@ -6,8 +6,9 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet } from './pages.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet, toepSettings } from './pages.js';
 import { periodAt, moveInLineup, POSITIES } from './stats.js';
+import * as T from './toep.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
@@ -35,6 +36,7 @@ const state = {
   lu: { mine: null, team: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
   luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'team:<wedstrijd>'
   luSel: null,              // gekozen plek of speler bij tikken
+  toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
 };
 
 
@@ -174,7 +176,7 @@ async function loadCore() {
     sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
     sb.from('stat_corrections').select('member_id,goals,assists').then(must),
     sb.from('notification_reads').select('note_id').then(must),
-    sb.from('fine_types').select('id,naam,bedrag').order('volgorde').then(must),
+    sb.from('fine_types').select('id,naam,bedrag,kaart').order('volgorde').then(must),
     sb.from('fines').select('id,member_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
     sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur').order('nr').then(must),
     sb.from('polls').select('id,vraag,opties,sluit_datum,sluit_tijd,anoniem,door,created_at').order('created_at', { ascending: false }).then(must),
@@ -323,7 +325,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, editHome: state.editHome, read: state.read, today: localDate(),
-    lu: state.lu, luDraft: state.luDraft, luSel: state.luSel,
+    lu: state.lu, luDraft: state.luDraft, luSel: state.luSel, toep: state.toep,
   };
 }
 
@@ -533,6 +535,9 @@ const LOG_TEXT = {
   kratje_plus: (a, t) => `${a} registreerde een kratje voor ${t}`,
   poll_nieuw: (a, t, d) => `${a} maakte de poll "${d.vraag}"`,
   poll_verwijderd: (a, t, d) => `${a} verwijderde de poll "${d.vraag}"`,
+  boetelijst_nieuw: (a, t, d) => `${a} zette ${d.boete} (${euro2(Number(d.bedrag))}) op de boetelijst`,
+  boetelijst_gewijzigd: (a, t, d) => `${a} wijzigde ${d.was} (${euro2(Number(d.was_bedrag))}) in ${d.boete} (${euro2(Number(d.bedrag))})`,
+  boetelijst_weg: (a, t, d) => `${a} haalde ${d.boete} (${euro2(Number(d.bedrag))}) van de boetelijst`,
   boete_uitgedeeld: (a, t, d) => `${a} gaf ${t} een boete: ${d.boete} (${euro2(Number(d.bedrag))})`,
   boete_verwijderd: (a, t, d) => `${a} verwijderde de boete ${d.boete} (${euro2(Number(d.bedrag))}) van ${t}`,
   kratje_min: (a, t) => `${a} haalde een kratje van ${t} weg`,
@@ -657,6 +662,45 @@ const ACTIONS = {
   'act-new': () => openActivitySheet(null),
   // ── Boetepot (spelercoach en coach) ──
   'fine-new': (el) => openFineSheet(el.dataset.key ?? ''),
+  // ── Toepen ──
+  'toep-add': (el) => toepAddName(el.dataset.naam),
+  'toep-del': (el) => { state.toep.setup.namen.splice(Number(el.dataset.i), 1); toepCommit(); },
+  'toep-move': (el) => {
+    const n = state.toep.setup.namen, i = Number(el.dataset.i), j = i + Number(el.dataset.d);
+    if (j < 0 || j >= n.length) return;
+    [n[i], n[j]] = [n[j], n[i]]; toepCommit();
+  },
+  'toep-limiet': (el) => {
+    const t = state.toep; t.setup.limiet = Number(el.dataset.v);
+    if (t.potje) T.setRules(t.potje, t.setup.limiet, t.setup.armoede);
+    toepCommit();
+  },
+  'toep-start': () => {
+    const t = state.toep;
+    if (t.setup.namen.length < 2) return toast('Voeg minstens 2 spelers toe');
+    t.potje = T.newPotje(t.setup); toepCommit();
+  },
+  'toep-plus': (el) => { if (T.addPoints(state.toep.potje, Number(el.dataset.i), Number(el.dataset.n))) { buzz(15); toepCommit(); if (state.toep.potje.klaar) buzz([60, 40, 60]); } },
+  'toep-min': (el) => { if (T.minPoint(state.toep.potje, Number(el.dataset.i))) { buzz(15); toepCommit(); } },
+  'toep-toep': () => { if (T.toep(state.toep.potje)) { buzz(80); toepCommit(); toast('TOEP! Tik zelf de punten aan.'); } },
+  'toep-next': () => { if (T.nextRound(state.toep.potje)) { toepCommit(); toast(`Ronde ${state.toep.potje.ronde}`); } },
+  'toep-undo': () => {
+    const l = T.undo(state.toep.potje);
+    if (!l) return;
+    toepCommit();
+    toast(l.t === 'punt' ? `Ongedaan: +${l.n} weg` : l.t === 'min' ? 'Ongedaan: punt terug' : l.t === 'toep' ? 'Ongedaan: TOEP!' : 'Ongedaan: vorige ronde');
+  },
+  'toep-end': () => toepFinish(),
+  'toep-again': () => { const t = state.toep; t.setup.namen = t.potje.spelers.map((s) => s.naam); t.potje = T.newPotje(t.setup); toepCommit(); toast('Nieuw potje, zelfde spelers'); },
+  'toep-settings': () => { sheet.innerHTML = toepSettings(ctx()); if (!sheet.open) sheet.showModal(); },
+  'toep-reset': () => { if (!confirm('Het hele toep-klassement op dit toestel wissen? Dit kan niet ongedaan.')) return; state.toep.historie = []; toepCommit(); },
+  'ft-edit': (el) => openFineTypeSheet(el.dataset.id ?? null),
+  'ft-del': async (el) => {
+    const t = state.demo.boetelijst.find((x) => x.id === el.dataset.id);
+    if (!t || !confirm(`"${t.naam}" uit de boetelijst halen? Al uitgedeelde boetes blijven in de pot staan.`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('fine_type_delete', { p_id: t.id })); return true; });
+    if (ok) { sheet.close(); await busy(null, refresh); toast('Uit de lijst gehaald'); }
+  },
   'fine-del': async (el) => {
     const b = state.demo.boetes.find((x) => String(x.id) === el.dataset.id);
     if (!b) return;
@@ -785,7 +829,7 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
 // Boetelijst en boetes uit de database vervangen de voorbeeldboetes (de pot begint bij 0).
 function applyFines(types, fines) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
-  state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag) }));
+  state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag), kaart: t.kaart ?? null }));
   state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag), wedstrijd: f.wedstrijd_id }))
     .filter((f) => f.speler);
 }
@@ -838,6 +882,36 @@ async function savePoll(form) {
   sheet.close(); await busy(null, refresh); toast('Poll geplaatst');
 }
 
+// ───────── Toepen (scorebord op dit toestel) ─────────
+// Bewaren na elke tik; een uitgespeeld potje staat meteen in het klassement (en gaat er weer uit bij ongedaan maken).
+function toepCommit() {
+  const t = state.toep, p = t.potje;
+  if (p) {
+    const i = t.historie.findIndex((h) => h.id === p.id);
+    if (p.klaar) { if (i < 0) t.historie.push(T.summary(p)); else t.historie[i] = T.summary(p); }
+    else if (i >= 0) t.historie.splice(i, 1);
+  }
+  try { T.save(localStorage, t); } catch { toast('Opslaan op dit toestel lukt niet'); }
+  const settings = sheet.open && sheet.querySelector('[data-toep-settings]');
+  render();
+  if (settings) { sheet.innerHTML = toepSettings(ctx()); sheet.showModal(); }
+}
+const buzz = (ms) => { if (state.toep.setup.trillen) navigator.vibrate?.(ms); };
+function toepAddName(naam) {
+  const n = T.cleanName(state.toep.setup.namen, naam);
+  if (!n) { toast(state.toep.setup.namen.length >= T.MAX_SPELERS ? `Hoogstens ${T.MAX_SPELERS} spelers` : 'Vul een (nieuwe) naam in'); return false; }
+  state.toep.setup.namen.push(n); toepCommit(); return true;
+}
+function toepFinish() {
+  const t = state.toep, p = t.potje;
+  if (!p.klaar && T.hasPoints(p)) {
+    if (!confirm('Potje beëindigen? Wie de minste strafpunten heeft, wint (bij gelijk: geen winnaar).')) return;
+    t.historie.push(T.summary(p));
+  } else if (!p.klaar && !confirm('Potje afsluiten zonder punten? Het telt niet mee.')) return;
+  t.setup.namen = p.spelers.map((s) => s.naam);
+  t.potje = null; toepCommit();
+}
+
 // Boete uitdelen: speler en boete uit de boetelijst (naam en bedrag legt de database vast).
 function openFineSheet(key) {
   const c = ctx();
@@ -854,6 +928,34 @@ function openFineSheet(key) {
     </form>
     <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
   if (!sheet.open) sheet.showModal();
+}
+
+// Boetelijst aanpassen: naam en bedrag wijzigen, toevoegen of weghalen (spelercoach/coach).
+function openFineTypeSheet(id) {
+  const t = id ? state.demo.boetelijst.find((x) => x.id === id) : null;
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>${t ? 'Boete wijzigen' : 'Boete toevoegen'}</h2>
+      <div class="muted small">${t ? 'Geldt voor nieuwe boetes; al uitgedeelde boetes houden hun bedrag.' : 'Komt onderaan de boetelijst.'}</div></div></div>
+    <form data-form="finetype" novalidate${t ? ` data-id="${esc(t.id)}"` : ''}>
+      <label>Naam <input type="text" name="naam" maxlength="60" value="${esc(t?.naam ?? '')}" required></label>
+      <label>Bedrag in euro <input type="text" name="bedrag" inputmode="decimal" value="${t ? Number(t.bedrag).toFixed(2).replace('.', ',') : ''}" required></label>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">${t ? 'Opslaan' : 'Toevoegen'}</button>
+    </form>
+    ${t && !t.kaart ? `<button class="btn ghost" data-action="ft-del" data-id="${esc(t.id)}">${icon('x')}Uit de lijst halen</button>` : ''}
+    ${t?.kaart ? '<p class="muted small">Deze boete gaat automatisch bij een kaart en kan niet uit de lijst; het bedrag kan wel anders.</p>' : ''}
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+async function saveFineType(form) {
+  const f = new FormData(form), naam = String(f.get('naam') ?? '').trim(), raw = String(f.get('bedrag') ?? '').trim().replace(/^€\s*/, '').replace(',', '.');
+  const bedrag = Number(raw);
+  if (!naam) return formError(form, 'Vul een naam in.');
+  if (!/^\d+(\.\d{1,2})?$/.test(raw) || bedrag <= 0 || bedrag > 500) return formError(form, 'Vul een bedrag in, bijvoorbeeld 2,50 (hoogstens € 500).');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('fine_type_save', { p_id: form.dataset.id ?? null, p_naam: naam, p_bedrag: bedrag })); return true; });
+  if (!ok) return;
+  sheet.close(); await busy(null, refresh); toast(form.dataset.id ? 'Boete gewijzigd' : 'Boete toegevoegd');
 }
 
 async function saveFine(form) {
@@ -1072,6 +1174,11 @@ function onInput(e) {
 async function onChange(e) {
   const el = e.target;
   if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
+  if (el.dataset.change === 'toep-opt') {
+    const t = state.toep; t.setup[el.name] = el.checked;
+    if (el.name === 'armoede' && t.potje) T.setRules(t.potje, t.potje.limiet, el.checked);
+    return toepCommit();
+  }
   if (el.dataset.change !== 'photo' || !el.files?.[0]) return;
   const ok = await busy(null, async () => { await uploadMyPhoto(el.files[0]); return true; });
   el.value = '';
@@ -1091,6 +1198,8 @@ async function onSubmit(e) {
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
   if (kind === 'fine') return saveFine(form);
+  if (kind === 'finetype') return saveFineType(form);
+  if (kind === 'toep-add') { if (toepAddName(form.naam.value)) document.getElementById('toep-naam')?.focus(); return; }
   if (kind === 'poll') return savePoll(form);
 }
 

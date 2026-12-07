@@ -536,3 +536,39 @@ button.btn-opt { width: 100%; min-height: var(--tap); padding: 10px 12px; border
 button.btn-opt.mine { border-color: var(--blue); background: var(--blue-soft); }
 button.btn-opt:focus-visible { outline: 3px solid var(--blue); outline-offset: 2px; }
 .poll-opts { display: grid; gap: 8px; }
+
+/* Toepen: scorebord, met één hand te bedienen; knoppen onderin in de duimzone */
+.toep-add { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.toep-seats .row { gap: 6px; }
+.toep-start { min-height: 52px; font-size: 1.0625rem; }
+.toep-top { display: grid; grid-template-columns: auto 1fr auto auto auto; align-items: center; gap: 6px; margin-bottom: 8px; }
+.toep-mid { display: grid; justify-items: center; line-height: 1.2; text-align: center; }
+.btn.icon-only { min-width: var(--tap); padding: 0; justify-content: center; }
+.btn.icon-only svg { margin: 0; }
+.toep-arm { display: flex; align-items: center; gap: 8px; padding: 6px 12px; margin-bottom: 8px; border-radius: 10px; background: var(--red-soft); color: var(--red); }
+.toep-arm svg { width: 20px; height: 20px; flex: none; }
+.toep-done { display: grid; gap: 6px; border-color: var(--gold); background: #FBF4DC; }
+.toep-done b { font-size: 1.125rem; }
+.toep-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.toep-grid.n5 .tk-pts, .toep-grid.n6 .tk-pts { font-size: 1.75rem; }
+.toep-grid.n5 .tk-sub, .toep-grid.n6 .tk-sub { display: none; }
+.tk { display: grid; gap: 2px; padding: 8px; border: 2px solid var(--line); border-radius: 12px; background: #fff; min-width: 0; }
+.tk-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 2px 6px; min-width: 0; }
+.tk-head b { min-width: 0; max-width: 100%; }
+.tk-head b { font-size: 1rem; }
+.tk-pts { font: 700 2.25rem/1 var(--font-num); color: var(--blue); text-align: center; }
+.tk-sub { text-align: center; min-height: 1.2em; }
+.turf { letter-spacing: 1px; font-weight: 700; color: var(--text); }
+.tk-btns { display: grid; grid-template-columns: 44px 1fr; gap: 6px; }
+.tk-btns:has(.tk-plus2) { grid-template-columns: 44px 1fr 1fr; }
+.tk-plus, .tk-plus2, .tk-min { min-height: 48px; font-size: 1.25rem; font-weight: 700; justify-content: center; padding: 0; }
+.tk-plus2 { background: var(--red); color: #fff; border-color: var(--red); }
+.tk.arm { border-color: var(--red); background: var(--red-soft); }
+.tk.af { opacity: .55; }
+.tk.af .tk-pts { color: var(--muted); }
+.tk.win { border-color: var(--gold); }
+.toep-bar { position: sticky; bottom: calc(var(--nav-h) + var(--safe-b) + 8px); z-index: 5; display: grid; grid-template-columns: 1.3fr 1fr 1fr; gap: 6px;
+  margin-top: 10px; padding: 6px; border-radius: 14px; background: #fff; box-shadow: 0 2px 12px rgba(24, 40, 59, .18); }
+.toep-bar .btn { min-height: 52px; justify-content: center; padding: 0 6px; font-size: .875rem; text-align: center; }
+.btn.toep-toep { background: var(--red); border-color: var(--red); color: #fff; font-size: 1.25rem; font-weight: 800; letter-spacing: .04em; }
+.btn.toep-toep:disabled, .tk-plus2:disabled { opacity: .5; }

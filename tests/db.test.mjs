@@ -381,6 +381,23 @@ assert.equal((await user(X, `select * from fines`)).length, 0, 'geen teamlid zie
 assert.deepEqual((await db.query(`select action, details->>'boete' b from audit_log where action like 'boete%' order by id`)).rows.map((r) => [r.action, r.b]),
   [['boete_uitgedeeld', 'Geel'], ['boete_uitgedeeld', 'Bal over het hek (wedstrijd)'], ['boete_uitgedeeld', 'Te laat (training)'], ['boete_verwijderd', 'Geel']], 'logboek');
 
+// ── Boetelijst aanpassen (spelercoach/coach) ──
+await fails(user(C, `select fine_type_save('b1', 'Te laat (training)', 3)`), /alleen voor spelercoach/);
+await fails(user(B, `select fine_type_save('b1', ' ', 3)`), /naam/);
+await fails(user(B, `select fine_type_save('b1', 'Te laat (training)', 0)`), /bedrag/);
+await fails(user(B, `select fine_type_save('b1', 'Te laat (training)', 2.555)`), /2 cijfers/);
+await fails(user(B, `select fine_type_save(null, 'geel', 5)`), /staat al/);
+await user(B, `select fine_type_save('b1', 'Te laat (training)', 3)`);
+assert.equal((await user(C, `select bedrag::float b from fine_types where id = 'b1'`))[0].b, 3, 'bedrag gewijzigd');
+const nieuw = (await user(B, `select fine_type_save('', 'Telefoon in de kleedkamer', 2.5) id`))[0].id;
+assert.equal(nieuw, 'b26', 'nieuwe boete krijgt het volgende nummer');
+await user(B, `select fine_add($1, $2)`, [mA, nieuw]);
+await user(B, `select fine_type_delete($1)`, [nieuw]);
+assert.equal((await user(C, `select naam from fines where member_id = $1 and naam = 'Telefoon in de kleedkamer'`, [mA])).length, 1, 'uitgedeelde boete blijft na weghalen uit de lijst');
+await fails(user(B, `select fine_type_delete('b3')`), /kan niet weg/);
+await fails(user(B, `update fine_types set bedrag = 1 where true`), /permission denied/);
+await user(B, `select fine_type_save('b1', 'Te laat (training)', 2)`);
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

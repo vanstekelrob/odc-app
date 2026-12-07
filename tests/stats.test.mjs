@@ -44,7 +44,7 @@ const lv = { wedstrijden: [
   { id: 'c', datum: '2026-10-08', status: 'gespeeld', tegenstander: 'Club Y O23-1' },
   { id: 'd', datum: '2026-12-12', status: 'gepland', tegenstander: 'Club X O23-1' },
   { id: 'e', datum: '2026-12-19', status: 'gepland', tegenstander: 'Club Z O23-1' }] };
-assert.equal(S.lastVs(lv, lv.wedstrijden[3])?.id, 'b', 'laatste tegen dezelfde club, ander teamnummer telt mee');
+assert.equal(S.lastVs(lv, lv.wedstrijden[3])?.id, 'a', 'laatste tegen hetzelfde team; ander teamnummer telt niet');
 assert.equal(S.lastVs(lv, lv.wedstrijden[4]), null, 'nooit tegen gespeeld');
 const keys = ['rob', ...Array.from({ length: 15 }, (_, i) => `test_${i + 1}`)];
 const order = S.crateOrder(D, keys, (k) => k);

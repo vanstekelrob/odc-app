@@ -7,6 +7,7 @@
 import { esc, icon, dShort, dLong, dDay, dMon, dMonth, daysBetween, euro, euro2 } from './html.js';
 import { fullName, shortName } from './names.js';
 import * as S from './stats.js';
+import * as T from './toep.js';
 
 // ───────── Secties en hun pagina's (de subnavigatie bovenaan, zoals in FM) ─────────
 export const SECTIONS = {
@@ -19,7 +20,7 @@ export const SECTIONS = {
   team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf en spelerskaarten',
     pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
   kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot en kratjes',
-    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes']] },
+    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['toepen', 'Toepen']] },
   nieuws: { title: 'Nieuws', icon: 'news', nav: 'meer', desc: 'Mededelingen, berichten en polls',
     pages: [['nieuws', 'Overzicht'], ['berichten', 'Berichten'], ['polls', 'Polls']] },
 };
@@ -79,7 +80,7 @@ const panel = ({ href, title, red, wide, body, more = 'Bekijk' }) =>
     <div class="panel-b">${body}</div></a>`;
 
 // Wedstrijdregel (div in panelen, a in lijsten).
-// "Vorige keer": laatste uitslag tegen dezelfde club, als die er is (verzoek Rob 2026-12-07).
+// "Vorige keer": laatste uitslag tegen hetzelfde team (club + teamnummer), als die er is (verzoek Rob 2026-12-07).
 function lastVsLine(c, w) {
   const v = S.lastVs(c.D, w);
   if (!v) return '';
@@ -608,8 +609,12 @@ function pageBoetepot(c, tab = '') {
         <b class="num">${euro(r.totaal)}</b>${icon('chevron')}</a>`).join('')}</div>` : empty('Nog geen spelers.', 'euro')}
       <p class="muted small">Tik op een speler om te zien welke boetes hij kreeg en van wie. Alleen spelers en spelercoaches krijgen boetes.</p>`;
   } else if (tab === 'lijst') {
-    body = `${tbl([['Boete', 'wide'], ['Bedrag', 'n']], c.D.boetelijst.map((b) => ({ cells: [[esc(b.naam), 'wide'], [euro2(b.bedrag), 'n b']] })))}
-      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet.</p>`;
+    // Spelercoach/coach past de lijst aan (Rob 2026-12-07); al uitgedeelde boetes houden hun naam en bedrag.
+    body = `${editBar(c, `<button class="btn primary sm" data-action="ft-edit">${icon('plus')}Boete toevoegen</button>`)}
+      ${tbl([['Boete', 'wide'], ['Bedrag', 'n'], ...(c.canEdit ? [['<span class="sr-only">Wijzigen</span>', 'n']] : [])], c.D.boetelijst.map((b) => ({ cells: [
+        [`${esc(b.naam)}${b.kaart ? ` <span class="kc ${b.kaart}" title="Automatisch bij een ${b.kaart === 'geel' ? 'gele' : 'rode'} kaart"></span>` : ''}`, 'wide'], [euro2(b.bedrag), 'n b'],
+        ...(c.canEdit ? [[`<button class="btn ghost sm" data-action="ft-edit" data-id="${esc(b.id)}" aria-label="${esc(b.naam)} wijzigen">${icon('edit')}</button>`, 'n']] : [])] })))}
+      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet. Boetes met een kaartje gaan automatisch bij een gele of rode kaart.${c.canEdit ? ' Een wijziging geldt voor nieuwe boetes; al uitgedeelde boetes houden hun bedrag.' : ''}</p>`;
   } else if (c.byKey.has(tab)) {
     const key = tab, row = pot.rows.find((r) => r.key === key);
     const list = c.D.boetes.filter((b) => b.speler === key).map((b) => S.fineOf(c.D, b)).reverse();
@@ -639,6 +644,93 @@ function pageKratjes(c) {
     ${c.canEdit ? '<p class="muted small">+ registreert een gehaald kratje (vandaag), − haalt het laatste kratje van die speler weg.</p>' : ''}`;
   return page(c, { sec: 'kantine', active: 'kratjes', title: 'Kratjes', back: 'kantine', body });
 }
+
+// ═════════ TOEPEN ═════════
+// Scorebord aan de kaarttafel (specificatie Rob 2026-12-07); staat alleen op dit toestel (c.toep, localStorage).
+const LIMIET_LABEL = (n) => (n ? String(n) : 'Geen');
+const turven = (n) => (n ? `<span class="turf" aria-hidden="true">${'<s>||||</s> '.repeat(Math.floor(n / 5))}${'|'.repeat(n % 5)}</span>` : '');
+function toepSetup(c) {
+  const t = c.toep, namen = t.setup.namen;
+  const recent = [...new Set([...t.historie.slice().reverse().flatMap((h) => h.spelers.map((s) => s.naam)), ...players(c).map((m) => m.first_name)])]
+    .filter((n) => !namen.some((x) => x.toLowerCase() === n.toLowerCase())).slice(0, 16);
+  return `<div class="card">${h2(`Spelers (${namen.length}/${T.MAX_SPELERS})`)}
+      ${namen.length ? `<ol class="list toep-seats">${namen.map((n, i) => `<li class="row static"><span class="pos num">${i + 1}</span><span class="grow name">${esc(n)}</span>
+        <button class="btn ghost sm" data-action="toep-move" data-i="${i}" data-d="-1" aria-label="${esc(n)} eerder aan tafel"${i ? '' : ' disabled'}>${icon('up')}</button>
+        <button class="btn ghost sm" data-action="toep-move" data-i="${i}" data-d="1" aria-label="${esc(n)} later aan tafel"${i < namen.length - 1 ? '' : ' disabled'}>${icon('down')}</button>
+        <button class="btn ghost sm" data-action="toep-del" data-i="${i}" aria-label="${esc(n)} weghalen">${icon('x')}</button></li>`).join('')}</ol>`
+        : '<p class="muted small m0">Voeg minstens 2 spelers toe, in de volgorde waarin jullie aan tafel zitten.</p>'}
+      <form data-form="toep-add" class="toep-add" novalidate><label class="sr-only" for="toep-naam">Naam</label>
+        <input id="toep-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+        <button class="btn primary" type="submit"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>Toevoegen</button></form>
+      ${recent.length ? `<p class="muted small m0">Recente spelers en het team: tik om toe te voegen</p><div class="chips">${recent.map((n) => `<button data-action="toep-add" data-naam="${esc(n)}"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>${esc(n)}</button>`).join('')}</div>` : ''}
+    </div>
+    ${toepOptions(t.setup)}
+    <button class="btn primary block toep-start" data-action="toep-start"${namen.length < 2 ? ' disabled' : ''}>Start potje</button>`;
+}
+function toepOptions(o) {
+  return `<div class="card">${h2('Instellingen')}
+    <p class="muted small m0">Strafpuntenlimiet</p>
+    <div class="chips">${T.LIMIETEN.map((n) => `<button aria-pressed="${o.limiet === n}" data-action="toep-limiet" data-v="${n}">${LIMIET_LABEL(n)}</button>`).join('')}</div>
+    <label class="check"><input type="checkbox" data-change="toep-opt" name="armoede"${o.armoede ? ' checked' : ''}${o.limiet ? '' : ' disabled'}>Armoede: 1 punt onder de limiet = inzet 2</label>
+    <label class="check"><input type="checkbox" data-change="toep-opt" name="trillen"${o.trillen ? ' checked' : ''}>Trillen bij een tik</label>
+    <label class="check"><input type="checkbox" data-change="toep-opt" name="streepjes"${o.streepjes ? ' checked' : ''}>Streepjes (turven) tonen</label>
+    <p class="muted small m0">Standaardwaarde van een punt is 1, bij armoede 2.</p></div>`;
+}
+function toepBoard(c) {
+  const t = c.toep, p = t.potje, inz = T.inzet(p), toeps = T.toepsInRonde(p);
+  const card = (sp, i) => {
+    const af = T.isAf(p, sp), arm = !af && T.isArmoede(p, sp), stop = af || p.klaar;
+    return `<div class="tk${arm ? ' arm' : ''}${af ? ' af' : ''}${p.winnaar === sp.naam ? ' win' : ''}">
+      <div class="tk-head"><b class="ell">${esc(sp.naam)}</b>${af ? badge('grey', 'Eruit') : arm ? badge('red', 'Armoede (2)') : p.winnaar === sp.naam ? badge('blue', 'Winnaar') : ''}</div>
+      <div class="tk-pts num" aria-live="polite">${sp.punten}</div>
+      <div class="tk-sub muted small">${p.limiet ? `${sp.punten} / ${p.limiet} pt` : 'strafpunten'}${t.setup.streepjes ? ` ${turven(sp.punten)}` : ''}</div>
+      <div class="tk-btns">
+        <button class="btn ghost tk-min" data-action="toep-min" data-i="${i}" aria-label="1 punt eraf bij ${esc(sp.naam)}"${sp.punten ? '' : ' disabled'}>−</button>
+        <button class="btn primary tk-plus" data-action="toep-plus" data-i="${i}" data-n="1" aria-label="1 strafpunt erbij voor ${esc(sp.naam)}"${stop ? ' disabled' : ''}>+1</button>
+        ${inz === 2 && !stop ? `<button class="btn tk-plus2" data-action="toep-plus" data-i="${i}" data-n="2" aria-label="2 strafpunten (armoede) voor ${esc(sp.naam)}">+2</button>` : ''}
+      </div></div>`;
+  };
+  return `<div class="toep-top">
+      <button class="btn ghost sm" data-action="toep-end">${icon('back')}Afsluiten</button>
+      <div class="toep-mid"><b>Ronde ${p.ronde}</b><span class="muted small">Limiet: ${LIMIET_LABEL(p.limiet)}${toeps ? ` · ${toeps}× getoept` : ''}</span></div>
+      <button class="btn ghost sm icon-only" data-action="toep-undo" aria-label="Ongedaan maken"${p.log.length ? '' : ' disabled'}>${icon('undo')}</button>
+      <a class="btn ghost sm icon-only" href="#/toepen/klassement" aria-label="Klassement">${icon('trophy')}</a>
+      <button class="btn ghost sm icon-only" data-action="toep-settings" aria-label="Instellingen">${icon('gear')}</button>
+    </div>
+    ${p.klaar ? `<div class="card toep-done"><b>${p.winnaar ? `${esc(p.winnaar)} wint het potje!` : 'Potje klaar'}</b>
+        <span class="muted small">${esc(p.spelers.filter((s) => T.isAf(p, s)).map((s) => s.naam).join(', '))} ${p.spelers.filter((s) => T.isAf(p, s)).length === 1 ? 'ligt' : 'liggen'} eruit. Verkeerd getikt? Ongedaan maken kan nog.</span>
+        <div class="btn-row"><button class="btn primary" data-action="toep-again">Opnieuw spelen</button><button class="btn ghost" data-action="toep-end">Nieuw potje</button></div></div>`
+      : inz === 2 ? `<div class="toep-arm">${icon('cards')}<span><b>Armoede:</b> inzet 2 deze ronde</span></div>` : ''}
+    <div class="toep-grid n${Math.min(p.spelers.length, 6)}">${p.spelers.map(card).join('')}</div>
+    ${p.klaar ? '' : `<div class="toep-bar">
+      <button class="btn toep-toep" data-action="toep-toep">TOEP!</button>
+      <button class="btn ghost" data-action="toep-next">Volgende ronde</button>
+      <button class="btn ghost" data-action="toep-end">Potje klaar</button>
+    </div>`}`;
+}
+function toepKlassement(c) {
+  const t = c.toep, p = t.potje, k = T.klassement(t.historie);
+  const naam = (i) => esc(p.spelers[i]?.naam ?? '');
+  const logText = (l) => (l.t === 'punt' ? `+${l.n} voor ${naam(l.i)}` : l.t === 'min' ? `−1 bij ${naam(l.i)}` : l.t === 'toep' ? '<b>TOEP!</b>' : 'Volgende ronde');
+  return `${p ? `${h2('Tussenstand dit potje')}${tbl([['#', 'n'], ['Speler', 'wide'], ['Pnt', 'n'], ['', 'n']], T.tussenstand(p).map((s, i) => ({ cells: [
+        [i + 1, 'n'], [esc(s.naam), 'wide'], [s.punten, 'n b'], [s.af ? badge('grey', 'Eruit') : s.armoede ? badge('red', 'Armoede') : '', 'n']] })))}
+      ${h2('Rondehistorie')}${p.log.length ? `<div class="list">${p.log.slice(-15).reverse().map((l) => `<div class="row static"><span class="muted small nowrap">R${l.ronde}</span><span class="grow">${logText(l)}</span></div>`).join('')}</div>` : '<p class="muted small">Nog niets gebeurd.</p>'}` : ''}
+    ${h2('Spelersklassement')}
+    ${k.length ? tbl([['#', 'n'], ['Speler', 'wide'], ['Gew.', 'n'], ['Gesp.', 'n'], ['Pnt', 'n'], ['Gem.', 'n'], ['Arm.', 'n']], k.map((r, i) => ({ cells: [
+      [i + 1, 'n'], [esc(r.naam), 'wide'], [r.gewonnen, 'n b'], [r.gespeeld, 'n'], [r.punten, 'n'], [r.gem.toFixed(1).replace('.', ','), 'n muted'], [r.armoede, 'n']] })))
+      : '<p class="muted small">Nog geen potjes uitgespeeld.</p>'}
+    <p class="muted small">Gew. = gewonnen (als laatste over, of minste punten bij stoppen) · Gem. = strafpunten per potje · Arm. = keer op armoede. Het klassement staat alleen op dit toestel.</p>
+    ${t.historie.length ? `<button class="btn ghost sm" data-action="toep-reset">Klassement wissen</button>` : ''}`;
+}
+function pageToepen(c, tab = '') {
+  if (tab !== '' && tab !== 'klassement') return null;
+  const body = tab === 'klassement' ? toepKlassement(c) : c.toep.potje ? toepBoard(c) : toepSetup(c);
+  // Tijdens een potje geen tabbladen (de trofee gaat naar het klassement): zo passen 4 tot 6 spelers op één scherm.
+  const head = tab === '' && c.toep.potje ? '' : tabs('toepen', tab, [['', c.toep.potje ? 'Potje' : 'Nieuw potje'], ['klassement', 'Klassement']]);
+  return page(c, { sec: 'kantine', active: 'toepen', title: 'Toepen', back: 'kantine', body: `${head}${body}` });
+}
+export const toepSettings = (c) => `<div class="sheet-body" data-toep-settings><div class="sheet-head"><div class="grow"><h2>Instellingen</h2><div class="muted small">Gelden direct, ook voor dit potje.</div></div></div>
+  ${toepOptions(c.toep.setup)}<button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
 
 // ═════════ NIEUWS ═════════
 const pinned = (c) => c.D.berichten.find((b) => b.vast) ?? null;
@@ -906,6 +998,7 @@ export function sectionRoute(c, r) {
     case 'kantine': return one(hubKantine(c));
     case 'boetepot': return one(pageBoetepot(c, b ?? ''));
     case 'kratjes': return one(pageKratjes(c));
+    case 'toepen': return one(pageToepen(c, b ?? ''));
     case 'nieuws': return one(hubNieuws(c));
     case 'berichten': return one(pageBerichten(c));
     case 'polls': return one(pagePolls(c));
@@ -914,7 +1007,7 @@ export function sectionRoute(c, r) {
   }
 }
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
-  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', toepen: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING MAKEN (iedereen: eigen opstelling; spelercoach/coach: de echte voor de volgende wedstrijd) ═════════
