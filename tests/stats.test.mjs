@@ -30,8 +30,12 @@ for (const w of S.played(D)) {
 
 // Boetepot en kratjes.
 const pot = S.finePot(D);
-assert.equal(pot.uitgedeeld, pot.betaald + pot.open);
-assert.equal(pot.rows.reduce((n, x) => n + x.totaal, 0), pot.uitgedeeld);
+assert.equal(pot.rows.reduce((n, x) => n + x.totaal, 0), pot.totaal);
+const pot2 = S.finePot({ boetelijst: [], boetes: [
+  { id: 1, speler: 'a', naam: 'Geel', bedrag: 10 }, { id: 2, speler: 'b', naam: 'Kramp', bedrag: 1 },
+  { id: 3, speler: 'c', naam: 'Te laat', bedrag: 2 }, { id: 4, speler: 'b', naam: 'Blunder', bedrag: 9 }] });
+assert.deepEqual(pot2.rows.map((r) => [r.key, r.totaal, r.rank]), [['b', 10, 1], ['a', 10, 1], ['c', 2, 3]], 'gelijk bedrag = gedeelde plek, meeste boetes eerst');
+assert.equal(pot2.totaal, 22);
 const keys = ['rob', ...Array.from({ length: 15 }, (_, i) => `test_${i + 1}`)];
 const order = S.crateOrder(D, keys, (k) => k);
 assert.ok(order[0].n <= order.at(-1).n, 'minst gehaald staat bovenaan');

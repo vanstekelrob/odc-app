@@ -356,7 +356,7 @@ function playerBlock(c, key) {
       <div><span>Wedstrijden</span><progress class="bar" max="${s.wedstrijd.totaal}" value="${s.wedstrijd.ja}"></progress><b class="num">${s.wedstrijd.ja}/${s.wedstrijd.totaal}</b></div>
     </div>
     ${h2('Kantine')}
-    ${kpis([[s.boetes.aantal, 'Boetes'], [euro(s.boetes.totaal), 'Totaal', 'red'], [s.boetes.open ? euro(s.boetes.open) : 'Voldaan', 'Open', s.boetes.open ? 'red' : 'blue'], [s.rijden, 'Ritten']])}
+    ${kpis([[s.boetes.aantal, 'Boetes'], [euro(s.boetes.totaal), 'Boetepot', 'red'], [s.rijden, 'Ritten']], 3)}
     ${h2('Laatste wedstrijden')}
     ${recent.length ? tbl([['Datum', ''], ['Tegen', 'wide'], ['Rol', ''], ['Min', 'n'], ['G', 'n'], ['A', 'n']], recent.map((w) => ({ cells: [
       [esc(dShort(w.datum)), 'nowrap'], [`${esc(teamShort(w.tegenstander))} ${formChips([S.result(w)])}`, 'wide ell'],
@@ -556,45 +556,52 @@ function pageTransfers(c) {
 function hubKantine(c) {
   const pot = S.finePot(c.D);
   const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
-  const last = c.D.boetes.slice(-3).reverse();
-  const naam = (b) => c.D.boetelijst.find((x) => x.id === b.boete)?.naam ?? '';
+  const last = c.D.boetes.filter((b) => c.byKey.has(b.speler)).slice(-3).reverse().map((b) => S.fineOf(c.D, b));
   const p = [
     panel({ href: 'boetepot', title: 'Boetepot', red: true, wide: true, more: 'Stand', body: `
-      ${kpis([[euro(pot.uitgedeeld), 'Uitgedeeld'], [euro(pot.betaald), 'In de pot', 'blue'], [euro(pot.open), 'Openstaand', 'red']], 3)}
+      ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [pot.aantal, 'Boetes']], 2)}
       <ol class="top3">${pot.rows.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${euro(r.totaal)}</b></li>`).join('')}</ol>` }),
     panel({ href: 'kratjes', title: 'Kratjes', more: 'Volgorde', body: order.length ? `
       <p class="m0 small muted">Aan de beurt</p><div class="who big">${av(c, order[0].key, '')}<b class="ell">${esc(nm(c, order[0].key))}</b></div>
       <p class="m0 small">Daarna: ${order.slice(1, 3).map((o) => esc(sn(c, o.key))).join(', ')}</p>` : '<p class="muted m0">Nog niemand.</p>' }),
-    panel({ href: 'boetepot/logboek', title: 'Laatste boetes', red: true, more: 'Logboek', body: `<div class="list flat">${last.map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(sn(c, b.speler))}</span><span class="muted small">${esc(naam(b))} · ${esc(dShort(b.datum))}</span></span><b class="num">${euro(pot.amount(b))}</b></div>`).join('')}</div>` }),
+    panel({ href: 'boetepot', title: 'Laatste boetes', red: true, more: 'Stand', body: last.length ? `<div class="list flat">${last.map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(sn(c, b.speler))}</span><span class="muted small">${esc(b.naam)} · ${esc(dShort(b.datum))}</span></span><b class="num">${euro(b.bedrag)}</b></div>`).join('')}</div>` : '<p class="muted m0">Nog geen boetes.</p>' }),
   ];
   return page(c, { sec: 'kantine', active: 'kantine', title: 'Kantine', body: `<div class="panels">${p.join('')}</div>` });
 }
 
+// Boetepot (Rob 2026-12-07): de pot spaart het hele seizoen, geen open of betaald. Stand met het totaal erboven;
+// tik op een speler voor zijn boetes en van wie hij ze kreeg. Spelercoach en coach delen uit en verwijderen.
+const fineBtn = (c, key = '') => `<button class="btn primary sm" data-action="fine-new"${key ? ` data-key="${esc(key)}"` : ''}>${icon('plus')}Boete uitdelen</button>`;
 function pageBoetepot(c, tab = '') {
+  const pot = S.finePot(c.D);
+  const head = tabs('boetepot', tab === 'lijst' ? 'lijst' : '', [['', 'Stand'], ['lijst', 'Boetelijst']]);
   let body;
   if (tab === '') {
-    const months = [...new Set(c.D.boetes.map((b) => b.datum.slice(0, 7)))];
-    const per = c.ui.bp ?? 'alle';
-    const pot = S.finePot(c.D, per === 'alle' ? null : per);
-    body = `${chips('bp', per, [['alle', 'Hele seizoen'], ...months.map((m) => [m, dMonth(`${m}-01`).replace(/ \d+$/, '')])])}
-      ${kpis([[euro(pot.uitgedeeld), 'Uitgedeeld'], [euro(pot.betaald), 'In de pot', 'blue'], [euro(pot.open), 'Openstaand', 'red']], 3)}
-      ${pot.rows.length ? tbl([['#', 'n'], ['Speler', 'wide'], ['Totaal', 'n'], ['Status', 'n']], pot.rows.filter(known(c)).map((r) => ({ hl: r.key === c.meKey, cells: [
-        [rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [euro2(r.totaal), 'n b'], [r.open ? `<span class="red b">${euro2(r.open)} open</span>` : '<span class="blue b">Voldaan</span>', 'n']] }))) : empty('Geen boetes in deze periode.', 'euro')}
-      <p class="muted small">De app verwerkt geen betalingen. "Betaald" wordt geregistreerd door een spelercoach of coach.</p>
-      ${coachBar(c, ['Boete uitdelen', 'Betaald markeren', 'Boete intrekken'])}`;
+    const fined = new Set(pot.rows.map((r) => r.key));
+    const rows = [...pot.rows.filter(known(c)), ...players(c).filter((m) => !fined.has(m.username)).map((m) => ({ key: m.username, totaal: 0, aantal: 0, rank: null }))];
+    body = `<div class="card pot"><span class="kicker-dark">In de pot</span><b class="pot-total num">${euro(pot.totaal)}</b>
+        <span class="muted small">${plural(pot.aantal, 'boete', 'boetes')} dit seizoen · aan het eind doen we er iets leuks mee</span></div>
+      ${editBar(c, fineBtn(c))}
+      ${rows.length ? `<div class="list pot-list">${rows.map((r) => `<a class="row pot-row${r.rank && r.rank <= 3 && r.totaal ? ` p${r.rank}` : ''}${r.key === c.meKey ? ' hl' : ''}" href="#/boetepot/${esc(r.key)}">
+        ${r.totaal ? rk(r.rank) : '<span class="rk">–</span>'}${av(c, r.key)}<span class="grow"><span class="name">${esc(nm(c, r.key))}</span><span class="muted small">${r.aantal ? plural(r.aantal, 'boete', 'boetes') : 'Nog geen boetes'}</span></span>
+        <b class="num">${euro(r.totaal)}</b>${icon('chevron')}</a>`).join('')}</div>` : empty('Nog geen spelers.', 'euro')}
+      <p class="muted small">Tik op een speler om te zien welke boetes hij kreeg en van wie. Alleen spelers en spelercoaches krijgen boetes.</p>`;
   } else if (tab === 'lijst') {
     body = `${tbl([['Boete', 'wide'], ['Bedrag', 'n']], c.D.boetelijst.map((b) => ({ cells: [[esc(b.naam), 'wide'], [euro2(b.bedrag), 'n b']] })))}
-      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet.</p>
-      ${coachBar(c, ['Bedrag aanpassen', 'Boete toevoegen'])}`;
-  } else if (tab === 'logboek') {
-    const pot = S.finePot(c.D);
-    const list = c.D.boetes.slice().reverse();
-    body = `<div class="list">${list.filter((b) => c.byKey.has(b.speler)).map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(nm(c, b.speler))}</span>
-      <span class="muted small">${esc(c.D.boetelijst.find((x) => x.id === b.boete)?.naam)} · ${esc(dShort(b.datum))} · door ${esc(sn(c, b.door))}</span></span>
-      <span class="right"><b class="num">${euro2(pot.amount(b))}</b>${b.betaald ? badge('blue', 'Betaald') : badge('red', 'Open')}</span></div>`).join('')}</div>
-      <p class="muted small">Elke boete blijft in het logboek staan, ook als hij wordt ingetrokken.</p>`;
+      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet.</p>`;
+  } else if (c.byKey.has(tab)) {
+    const key = tab, row = pot.rows.find((r) => r.key === key);
+    const list = c.D.boetes.filter((b) => b.speler === key).map((b) => S.fineOf(c.D, b)).reverse();
+    const m = mem(c, key), isPlayer = m && (m.role === 'speler' || m.role === 'spelercoach');
+    body = `<div class="card hero">${av(c, key, 'lg')}<div><span class="kicker-dark">Boetes</span><b>${esc(nm(c, key))}</b>
+        <span class="muted small">${row ? `${euro(row.totaal)} · ${plural(row.aantal, 'boete', 'boetes')} · plek ${row.rank} in de stand` : 'Nog geen boetes'}</span></div></div>
+      ${isPlayer ? editBar(c, fineBtn(c, key)) : ''}
+      ${list.length ? `<div class="list">${list.map((b) => `<div class="row static">${icon('euro')}<span class="grow"><span class="name">${esc(b.naam)}</span>
+        <span class="muted small">${esc(dShort(b.datum))} · van ${esc(sn(c, b.door))}</span></span><b class="num">${euro2(b.bedrag)}</b>
+        ${c.canEdit ? `<button class="btn ghost sm" data-action="fine-del" data-id="${esc(String(b.id))}" aria-label="Boete ${esc(b.naam)} van ${esc(dShort(b.datum))} verwijderen">${icon('x')}</button>` : ''}</div>`).join('')}</div>` : empty('Geen boetes.', 'euro')}`;
+    return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'boetepot', body });
   } else return null;
-  return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'kantine', body: `${tabs('boetepot', tab, [['', 'Stand'], ['lijst', 'Boetelijst'], ['logboek', 'Logboek']])}${body}` });
+  return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'kantine', body: `${head}${body}` });
 }
 
 function pageKratjes(c) {
@@ -672,7 +679,7 @@ export function notifications(c) {
   const pin = pinned(c);
   if (pin) out.push({ id: `med-${pin.id}`, ic: 'news', t: `Nieuwe mededeling: ${pin.titel}`, href: 'nieuws', d: pin.datum });
   const fine = c.D.boetes.filter((b) => b.speler === c.meKey).at(-1);
-  if (fine) out.push({ id: `boete-${fine.id}`, ic: 'euro', t: `Je hebt een boete gekregen: ${c.D.boetelijst.find((x) => x.id === fine.boete)?.naam}`, href: 'kantine', d: fine.datum });
+  if (fine) out.push({ id: `boete-${fine.id}`, ic: 'euro', t: `Je hebt een boete gekregen: ${S.fineOf(c.D, fine).naam}`, href: `boetepot/${c.meKey}`, d: fine.datum });
   if (c.isAdmin) {
     const week = new Date(Date.now() - 7 * 864e5).toISOString();
     const nieuw = c.realMembers.filter((m) => m.role !== 'gast' && !m.is_hidden && m.created_at >= week && m.id !== c.me.id);
@@ -761,10 +768,10 @@ export const WIDGETS = {
       return `<p class="m0 small"><b>${sel.length}</b> spelers</p><div class="avatars">${sel.slice(0, 12).map((m) => c.avatar(m, 'sm')).join('')}</div>`; } },
   transfers: { title: 'Transfers', hub: 'team', sizes: ['hoog'], desc: 'Wie er nieuw is of vertrok',
     render: (c) => { const ev = transfersList(c).slice(0, 6); return ev.length ? listRows(ev.map((e) => `<li><span class="grow ell">${esc(shortName(e.m, c.members))}</span>${badge(e.t === 'in' ? 'blue' : 'red', e.t === 'in' ? 'In' : 'Uit')}</li>`)) : null; } },
-  boetepot: { title: 'Boetepot', hub: 'kantine', red: true, sizes: ['hoog', 'klein'], desc: 'Top 8 en het totaal openstaand',
+  boetepot: { title: 'Boetepot', hub: 'kantine', red: true, sizes: ['hoog', 'klein'], desc: 'Wat er in de pot zit en de stand',
     render: (c, size) => { const pot = S.finePot(c.D);
-      if (size === 'klein') return mini('Boetepot', `<span class="red">${euro(pot.open)}</span>`, 'open');
-      return `<p class="m0 small">Open: <b class="red">${euro(pot.open)}</b></p>${listRows(pot.rows.filter(known(c)).slice(0, 7).map((r) => rankLi(c, r, euro(r.totaal))))}`; } },
+      if (size === 'klein') return mini('Boetepot', `<span class="red">${euro(pot.totaal)}</span>`, 'in de pot');
+      return `<p class="m0 small">In de pot: <b class="red">${euro(pot.totaal)}</b></p>${listRows(pot.rows.filter(known(c)).slice(0, 7).map((r) => rankLi(c, r, euro(r.totaal))))}`; } },
   kratjes: { title: 'Kratjes', hub: 'kantine', sizes: ['hoog', 'klein'], desc: 'Wie aan de beurt is en daarna',
     render: (c, size) => { const o = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k)); if (!o.length) return null;
       if (size === 'klein') return mini('Kratje', esc(sn(c, o[0].key)), 'aan de beurt');
@@ -783,7 +790,6 @@ export const WIDGETS = {
       if (next) items.push(['wedstrijden', `${counts(c, next).geen.length} zonder reactie voor ${teamShort(next.tegenstander)}`]);
       if (tr) items.push(['agenda', `${counts(c, tr).geen.length} zonder reactie voor de training`]);
       if (next && !next.verzamelen) items.push(['wedstrijden', 'Verzameltijd invullen']);
-      const open = S.finePot(c.D).open; if (open) items.push(['kantine', `${euro(open)} aan boetes open`]);
       // Geen eigen hub: elk punt linkt naar de hub waar het geregeld wordt.
       return items.length ? listRows(items.map(([hub, t]) => `<li><a class="grow" href="#/${hub}">${esc(t)}</a>${icon('chevron')}</li>`)) : null; } },
 };

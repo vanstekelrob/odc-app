@@ -1,6 +1,6 @@
 // Service worker: app-shell. Eigen bestanden netwerk-eerst (altijd de nieuwste versie), cache als je offline bent.
 // Supabase en de CDN gaan altijd direct naar het netwerk; teamdata wordt (nog) niet offline bewaard (open punt 16).
-const CACHE = 'odc-shell-v6';
+const CACHE = 'odc-shell-v7';
 const SHELL = ['./', 'index.html', 'styles.css', 'app.js', 'names.js', 'config.js', 'html.js', 'stats.js', 'pages.js', 'demo.js', 'manifest.webmanifest',
   'icons/wapen.png', 'icons/icon-192.png', 'icons/icon-512.png', 'icons/favicon.png'];
 

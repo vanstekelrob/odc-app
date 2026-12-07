@@ -87,7 +87,6 @@ export function playerStats(D, key) {
   const subIns = mine.filter((w) => !Object.values(w.basis).includes(key) && w.wissels.some((s) => s.in === key)).length;
   const tr = pastTrainings(D);
   const fines = D.boetes.filter((b) => b.speler === key);
-  const amount = (b) => D.boetelijst.find((x) => x.id === b.boete)?.bedrag ?? 0;
   return {
     selecties: mine.length, basis: starts, invaller: subIns, minuten: mine.reduce((n, w) => n + minutes(w, key), 0),
     goals: goalCounts(D).get(key) ?? 0,
@@ -95,28 +94,29 @@ export function playerStats(D, key) {
     motm: ws.filter((w) => w.motm?.winnaars.includes(key)).length,
     training: { ja: tr.filter((a) => a.reacties[key] === 'ja').length, totaal: tr.length },
     wedstrijd: { ja: ws.filter((w) => w.reacties[key] === 'ja').length, totaal: ws.length },
-    boetes: { aantal: fines.length, totaal: fines.reduce((n, b) => n + amount(b), 0), open: fines.filter((b) => !b.betaald).reduce((n, b) => n + amount(b), 0) },
+    boetes: { aantal: fines.length, totaal: fines.reduce((n, b) => n + fineOf(D, b).bedrag, 0) },
     kratjes: D.kratjes.filter((k) => k.speler === key).length,
     rijden: D.wedstrijden.filter((w) => w.rijders.includes(key)).length,
   };
 }
 
-// Boetepot (§9.9): totalen en stand per speler, optioneel binnen een periode 'YYYY-MM'.
-export function finePot(D, month = null) {
-  const fines = D.boetes.filter((b) => !month || b.datum.startsWith(month));
-  const amount = (b) => D.boetelijst.find((x) => x.id === b.boete)?.bedrag ?? 0;
+// Boetepot (§9.9, aangepast door Rob 2026-12-07): boetes worden het hele seizoen gespaard, geen open of betaald.
+// Een boete uit de database heeft naam en bedrag zelf; een voorbeeldboete verwijst naar de boetelijst.
+export const fineOf = (D, b) => (b.naam ? b : { ...b, naam: '', bedrag: 0, ...D.boetelijst.find((x) => x.id === b.boete), id: b.id });
+
+// Stand: totaal van de pot en per speler het totaal, hoogste eerst (gelijk bedrag = gedeelde plek).
+export function finePot(D) {
   const per = new Map();
-  let uit = 0, betaald = 0;
-  for (const b of fines) {
-    const a = amount(b); uit += a; if (b.betaald) betaald += a;
-    const p = per.get(b.speler) ?? { key: b.speler, totaal: 0, open: 0, aantal: 0 };
-    p.totaal += a; p.aantal++; if (!b.betaald) p.open += a;
-    per.set(b.speler, p);
+  let totaal = 0;
+  for (const b of D.boetes) {
+    const { bedrag } = fineOf(D, b); totaal += bedrag;
+    const p = per.get(b.speler) ?? { key: b.speler, totaal: 0, aantal: 0 };
+    p.totaal += bedrag; p.aantal++; per.set(b.speler, p);
   }
-  const rows = [...per.values()].sort((a, b) => b.totaal - a.totaal || b.open - a.open);
+  const rows = [...per.values()].sort((a, b) => b.totaal - a.totaal || b.aantal - a.aantal);
   let rank = 0, prev = null;
   rows.forEach((r, i) => { if (r.totaal !== prev) { rank = i + 1; prev = r.totaal; } r.rank = rank; });
-  return { uitgedeeld: uit, betaald, open: uit - betaald, rows, amount };
+  return { totaal, aantal: D.boetes.length, rows };
 }
 
 // Kratjes (§9.10): wie het minst haalde is aan de beurt; gelijk → wie het langst geleden haalde; nooit = langst geleden.

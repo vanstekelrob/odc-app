@@ -302,6 +302,28 @@ await fails(user(X, `select mark_notes_read($1)`, [['a']]), /geen teamlid/);
 await fails(user(C, `insert into notification_reads (member_id, note_id) values ($1, 'x')`, [mA]), /permission denied/);
 await user(C, `select mark_notes_read('{}')`);
 
+// ── Boetepot: uitdelen en verwijderen door spelercoach/coach, geen open of betaald ──
+assert.equal((await user(C, `select count(*)::int n from fine_types`))[0].n, 25, 'boetelijst staat erin');
+await fails(user(C, `select fine_add($1, 'b3')`, [mA]), /alleen voor spelercoach/);
+await fails(user(B, `select fine_add($1, 'b99')`, [mA]), /onbekende boete/);
+await fails(user(B, `select fine_add($1, 'b3')`, [gast]), /alleen voor spelers/);
+const f1 = (await user(B, `select fine_add($1, 'b3') id`, [mA]))[0].id;
+await user(B, `select fine_add($1, 'b9')`, [mA]);
+await user(B, `select fine_add($1, 'b1')`, [mC]);
+assert.deepEqual((await user(C, `select naam, bedrag::float b from fines where member_id = $1 order by id`, [mA])).map((r) => [r.naam, r.b]),
+  [['Geel', 10], ['Bal over het hek (wedstrijd)', 7.5]], 'naam en bedrag vastgelegd');
+await db.query(`update fine_types set bedrag = 12 where id = 'b3'`);
+assert.equal((await user(C, `select bedrag::float b from fines where id = $1`, [f1]))[0].b, 10, 'later bedrag wijzigen verandert oude boete niet');
+await db.query(`update fine_types set bedrag = 10 where id = 'b3'`);
+await fails(user(C, `select fine_delete($1)`, [f1]), /alleen voor spelercoach/);
+await user(B, `select fine_delete($1)`, [f1]);
+await fails(user(B, `select fine_delete($1)`, [f1]), /bestaat niet/);
+await fails(user(B, `insert into fines (member_id, naam, bedrag) values ($1, 'x', 1)`, [mA]), /permission denied/);
+await fails(user(B, `delete from fines where true`), /permission denied/);
+assert.equal((await user(X, `select * from fines`)).length, 0, 'geen teamlid ziet niets');
+assert.deepEqual((await db.query(`select action, details->>'boete' b from audit_log where action like 'boete%' order by id`)).rows.map((r) => [r.action, r.b]),
+  [['boete_uitgedeeld', 'Geel'], ['boete_uitgedeeld', 'Bal over het hek (wedstrijd)'], ['boete_uitgedeeld', 'Te laat (training)'], ['boete_verwijderd', 'Geel']], 'logboek');
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

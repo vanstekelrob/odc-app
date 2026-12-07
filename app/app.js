@@ -4,7 +4,7 @@
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
-import { esc, icon, dShort } from './html.js';
+import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
 import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup } from './pages.js';
 import { periodAt, moveInLineup, POSITIES } from './stats.js';
@@ -160,7 +160,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -174,6 +174,8 @@ async function loadCore() {
     sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
     sb.from('stat_corrections').select('member_id,goals,assists').then(must),
     sb.from('notification_reads').select('note_id').then(must),
+    sb.from('fine_types').select('id,naam,bedrag').order('volgorde').then(must),
+    sb.from('fines').select('id,member_id,naam,bedrag,datum,door').order('id').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -186,6 +188,7 @@ async function loadCore() {
   applyAttendance(attendance);
   applyLineups(teamLineups, myLineup);
   applyCratesAndResults(crates, results, goals, corrections);
+  applyFines(fineTypes, fines);
   await loadPhotos();
 }
 
@@ -523,6 +526,8 @@ const LOG_TEXT = {
   activiteit_afgelast: (a, _t, d) => `${a} gelastte ${d.titel} van ${d.datum} af`,
   activiteit_terug: (a, _t, d) => `${a} liet ${d.titel} van ${d.datum} toch doorgaan`,
   kratje_plus: (a, t) => `${a} registreerde een kratje voor ${t}`,
+  boete_uitgedeeld: (a, t, d) => `${a} gaf ${t} een boete: ${d.boete} (${euro2(Number(d.bedrag))})`,
+  boete_verwijderd: (a, t, d) => `${a} verwijderde de boete ${d.boete} (${euro2(Number(d.bedrag))}) van ${t}`,
   kratje_min: (a, t) => `${a} haalde een kratje van ${t} weg`,
   uitslag: (a, _t, d) => `${a} vulde de uitslag in van wedstrijd ${d.wedstrijd}: ${d.voor}-${d.tegen} (ODC eerst)`,
   correctie: (a, t, d) => `${a} corrigeerde de ${d.soort === 'goals' ? 'goals' : 'assists'} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
@@ -626,6 +631,16 @@ const ACTIONS = {
   'result-open': (el) => openResultSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   // ── Agenda (spelercoach en coach) ──
   'act-new': () => openActivitySheet(null),
+  // ── Boetepot (spelercoach en coach) ──
+  'fine-new': (el) => openFineSheet(el.dataset.key ?? ''),
+  'fine-del': async (el) => {
+    const b = state.demo.boetes.find((x) => String(x.id) === el.dataset.id);
+    if (!b) return;
+    const m = state.members.find((x) => x.username === b.speler);
+    if (!confirm(`Boete "${b.naam}" (${euro2(b.bedrag)}) van ${dShort(b.datum)} bij ${m ? fullName(m) : b.speler} verwijderen? Het logboek bewaart dat hij is verwijderd.`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('fine_delete', { p_id: Number(b.id) })); return true; });
+    if (ok) { await busy(null, refresh); toast('Boete verwijderd'); }
+  },
   'act-edit': (el) => openActivitySheet(state.demo.activiteiten.find((a) => a.id === el.dataset.id)),
   'act-cancel': async (el) => {
     const a = state.demo.activiteiten.find((x) => x.id === el.dataset.id);
@@ -740,6 +755,45 @@ function applyCratesAndResults(crates, results, goals, corrections) {
     w.goals = goals.filter((g) => g.wedstrijd_id === r.wedstrijd_id)
       .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null }));
   }
+}
+
+// Boetelijst en boetes uit de database vervangen de voorbeeldboetes (de pot begint bij 0).
+function applyFines(types, fines) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag) }));
+  state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag) }))
+    .filter((f) => f.speler);
+}
+
+// Boete uitdelen: speler en boete uit de boetelijst (naam en bedrag legt de database vast).
+function openFineSheet(key) {
+  const c = ctx();
+  const spelers = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>Boete uitdelen</h2><div class="muted small">Komt meteen in de pot en in het logboek.</div></div></div>
+    <form data-form="fine" novalidate>
+      <label>Speler <select name="speler" required><option value="">Kies een speler</option>
+        ${spelers.map((m) => `<option value="${esc(m.username)}"${m.username === key ? ' selected' : ''}>${esc(fullName(m))}</option>`).join('')}</select></label>
+      <label>Boete <select name="boete" required><option value="">Kies een boete</option>
+        ${state.demo.boetelijst.map((b) => `<option value="${esc(b.id)}">${esc(b.naam)} (${esc(euro2(b.bedrag))})</option>`).join('')}</select></label>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">Uitdelen</button>
+    </form>
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+
+async function saveFine(form) {
+  const f = new FormData(form), key = String(f.get('speler') ?? ''), type = String(f.get('boete') ?? '');
+  if (!key) return formError(form, 'Kies een speler.');
+  if (!type) return formError(form, 'Kies een boete.');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('fine_add', { p_member: idOfKey(key), p_type: type })); return true; });
+  if (!ok) return;
+  sheet.close();
+  await busy(null, refresh);
+  const m = state.members.find((x) => x.username === key);
+  toast(`Boete uitgedeeld aan ${m ? m.first_name : key}`);
 }
 
 // Uitslag invullen: eindstand en per doelpunt van ODC wie scoorde en de assist.
@@ -947,6 +1001,7 @@ async function onSubmit(e) {
   if (kind === 'activity') return saveActivity(form);
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
+  if (kind === 'fine') return saveFine(form);
 }
 
 async function login(form) {
