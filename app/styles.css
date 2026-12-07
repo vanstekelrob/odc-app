@@ -513,7 +513,7 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .card.pot .muted { color: rgba(255, 255, 255, .75); }
 .pot-row .num { font-size: 1.0625rem; color: var(--red); }
 .pot-row.hl { background: var(--blue-soft); }
-.pot-row.p1 { box-shadow: inset 4px 0 0 var(--gold); background: linear-gradient(90deg, #FBF4DC, #fff 70%); }
-.pot-row.p2 { box-shadow: inset 4px 0 0 #A8B3BF; background: linear-gradient(90deg, #EEF1F4, #fff 70%); }
-.pot-row.p3 { box-shadow: inset 4px 0 0 #B8773D; background: linear-gradient(90deg, #F7E8DA, #fff 70%); }
+.pot-row.p1 { background: linear-gradient(90deg, #FBF4DC, #fff 70%); }
+.pot-row.p2 { background: linear-gradient(90deg, #EEF1F4, #fff 70%); }
+.pot-row.p3 { background: linear-gradient(90deg, #F7E8DA, #fff 70%); }
 .pot-row .rk { width: 28px; height: 28px; }
