@@ -117,6 +117,14 @@ assert.notEqual(code2, code);
 await fails(reg(X, 'xavier', code), /onbekende teamcode/, 'oude code werkt niet meer');
 assert.equal((await user(C, `select count(*)::int n from members`))[0].n, 6, 'bestaande leden blijven werken');
 
+// ── Verborgen account: alleen admins en het account zelf zien het ──
+await db.query(`update members set is_hidden = true where id = $1`, [mA]);
+assert.equal((await user(C, `select * from members`)).length, 5, 'gewoon lid ziet verborgen account niet');
+assert.equal((await user(B, `select * from members`)).length, 6, 'admin ziet verborgen account wel');
+await db.query(`update members set is_admin = false where id = $1`, [mA]);
+assert.equal((await user(A, `select * from members where id = $1`, [mA])).length, 1, 'verborgen account ziet zichzelf');
+await db.query(`update members set is_hidden = false, is_admin = true where id = $1`, [mA]);
+
 // ── Archiveren ──
 await fails(user(C, `select admin_archive_member($1, true)`, [mB]), /alleen voor admins/);
 await user(A, `select admin_archive_member($1, true)`, [mC]);

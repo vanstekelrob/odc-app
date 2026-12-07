@@ -14,7 +14,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const USERNAME = /^[a-z0-9._-]{3,20}$/;
 const MIN_PASSWORD = 8;
 const ROLE_LABEL = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
-const MEMBER_COLS = 'id,user_id,username,role,is_admin,first_name,infix,last_name,nickname,photo_path,must_change_password,archived_at,created_at';
+const MEMBER_COLS = 'id,user_id,username,role,is_admin,first_name,infix,last_name,nickname,photo_path,must_change_password,archived_at,created_at,is_hidden';
 
 const state = {
   session: null, me: null, team: null, members: [],
@@ -395,7 +395,7 @@ function memberRow(m, extra = '') {
 }
 
 function viewTeam() {
-  const active = state.members.filter((m) => !m.archived_at);
+  const active = state.members.filter((m) => !m.archived_at && !m.is_hidden); // verborgen account: alleen in Beheer
   const selectie = active.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
   const staf = active.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
   const gasten = active.filter((m) => m.role === 'gast');
@@ -478,7 +478,7 @@ function viewAdminMembers() {
     <button class="row" data-action="member-open" data-id="${m.id}">${avatar(m)}
       <span class="grow"><span class="name">${esc(fullName(m))}</span>
       <span class="muted small">@${esc(m.username)}</span></span>
-      ${roleBadge(m)}${m.is_admin ? ' <span class="badge grey">Admin</span>' : ''}
+      ${roleBadge(m)}${m.is_admin ? ' <span class="badge grey">Admin</span>' : ''}${m.is_hidden ? ' <span class="badge grey">Verborgen</span>' : ''}
     </button>`).join('');
   return `${pageHead('Teamleden en rollen')}
     <label class="search"><span hidden>Zoeken</span><input type="search" placeholder="Zoek op naam of gebruikersnaam" value="${esc(state.adminQuery)}" data-input="admin-search"></label>
