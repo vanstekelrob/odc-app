@@ -125,7 +125,7 @@ main { padding: 16px 16px calc(var(--nav-h) + var(--safe-b) + 24px); max-width: 
 form { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; font-weight: 600; font-size: .9375rem; }
 label .hint { font-weight: 400; color: var(--muted); font-size: .8125rem; }
-input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="time"], select {
+input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="time"], input[type="number"], select {
   width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #CBD5E1; border-radius: 12px; background: #fff;
 }
 input:focus, select:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-soft); }
@@ -405,7 +405,14 @@ button.pl:focus-visible, button.bench:focus-visible { outline: 3px solid #fff; o
 .dragging { opacity: .35; }
 .drag-ghost { position: fixed; left: 0; top: 0; width: 40px; height: 40px; pointer-events: none; z-index: 50; box-shadow: 0 4px 12px rgba(0, 0, 0, .35); }
 
+/* + en − knoppen (kratjes, correcties) */
+.stepper { display: inline-flex; align-items: center; gap: 6px; }
+.stepper .btn.sm { min-width: var(--tap); min-height: var(--tap); padding: 0; font-size: 1.125rem; }
+.stepper b { min-width: 1.5em; text-align: center; }
+.goal-row { display: grid; gap: 8px; padding: 10px 0; border-top: 1px solid var(--line); }
+
 /* Overige bouwstenen */
+.coachbar > .btn { justify-self: start; }
 .coachbar { margin-top: 20px; padding: 12px; border: 1px dashed #CBD5E1; border-radius: 12px; display: grid; gap: 8px; }
 .kicker-dark { display: block; font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 .btn-row.start { justify-content: flex-start; }

@@ -45,8 +45,14 @@ export function ranking(counts) {
 const tally = (keys) => { const m = new Map(); for (const k of keys) if (k && !isGast(k)) m.set(k, (m.get(k) ?? 0) + 1); return m; };
 
 // Gastplekken en eigen doelpunten van de tegenstander tellen niet mee in ranglijsten (besluit §16 punt 5).
-export const goalCounts = (D, f) => tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => (g.door === 'eigen' ? null : g.door))));
-export const assistCounts = (D, f) => tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => g.assist)));
+// Correcties (los + en − door de trainer) tellen alleen mee in het seizoenstotaal, niet bij het filter thuis/uit.
+const corrected = (m, D, f, kind) => {
+  if (f && f !== 'alle') return m;
+  for (const [k, c] of Object.entries(D.correcties ?? {})) m.set(k, Math.max(0, (m.get(k) ?? 0) + (c[kind] ?? 0)));
+  return m;
+};
+export const goalCounts = (D, f) => corrected(tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => (g.door === 'eigen' ? null : g.door)))), D, f, 'goals');
+export const assistCounts = (D, f) => corrected(tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => g.assist))), D, f, 'assists');
 export const motmCounts = (D) => tally(played(D).flatMap((w) => w.motm?.winnaars ?? []));
 export const ownGoals = (D) => played(D).reduce((n, w) => n + w.goals.filter((g) => g.door === 'eigen').length, 0);
 
@@ -84,8 +90,8 @@ export function playerStats(D, key) {
   const amount = (b) => D.boetelijst.find((x) => x.id === b.boete)?.bedrag ?? 0;
   return {
     selecties: mine.length, basis: starts, invaller: subIns, minuten: mine.reduce((n, w) => n + minutes(w, key), 0),
-    goals: ws.reduce((n, w) => n + w.goals.filter((g) => g.door === key).length, 0),
-    assists: ws.reduce((n, w) => n + w.goals.filter((g) => g.assist === key).length, 0),
+    goals: goalCounts(D).get(key) ?? 0,
+    assists: assistCounts(D).get(key) ?? 0,
     motm: ws.filter((w) => w.motm?.winnaars.includes(key)).length,
     training: { ja: tr.filter((a) => a.reacties[key] === 'ja').length, totaal: tr.length },
     wedstrijd: { ja: ws.filter((w) => w.reacties[key] === 'ja').length, totaal: ws.length },

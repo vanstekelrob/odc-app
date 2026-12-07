@@ -248,6 +248,49 @@ await db.query(`update members set role = 'coach' where id = $1`, [mA]);
 await fails(user(B, `select save_team_lineup('w9', $1, false)`, [per0]), /alleen spelers/);
 await db.query(`update members set role = 'speler' where id = $1`, [mA]);
 
+// ── Kratjes: + en − door spelercoach/coach, alleen voor spelers ──
+await fails(user(C, `select crate_add($1)`, [mA]), /alleen voor spelercoach/);
+await user(B, `select crate_add($1)`, [mA]);
+await user(B, `select crate_add($1)`, [mA]);
+await user(B, `select crate_add($1)`, [mC]);
+assert.equal((await user(C, `select count(*)::int n from crates where member_id = $1`, [mA]))[0].n, 2, 'iedereen ziet de kratjes');
+await user(B, `select crate_remove($1)`, [mA]);
+assert.equal((await user(C, `select count(*)::int n from crates where member_id = $1`, [mA]))[0].n, 1, '− haalt er één weg');
+await user(B, `select crate_remove($1)`, [mA]);
+await fails(user(B, `select crate_remove($1)`, [mA]), /geen kratjes/);
+await fails(user(B, `select crate_add($1)`, [gast]), /alleen voor spelers/);
+await fails(user(B, `insert into crates (member_id) values ($1)`, [mA]), /permission denied/);
+assert.equal((await user(X, `select * from crates`)).length, 0, 'geen teamlid ziet niets');
+
+// ── Uitslag met doelpunten en correcties ──
+const goals = (arr) => JSON.stringify(arr);
+await fails(user(C, `select set_match_result('w1', 1, 0, $1)`, [goals([{ door: mA, assist: null }])]), /alleen voor spelercoach/);
+await fails(user(B, `select set_match_result('w1', 2, 0, $1)`, [goals([{ door: mA, assist: null }])]), /bij elk doelpunt/);
+await fails(user(B, `select set_match_result('w1', -1, 0, '[]')`), /geldige eindstand/);
+await fails(user(B, `select set_match_result('w1', 1, 0, $1)`, [goals([{ door: null, assist: mA }])]), /geen assist/);
+await fails(user(B, `select set_match_result('w1', 1, 0, $1)`, [goals([{ door: mA, assist: mA }])]), /niet dezelfde/);
+await fails(user(B, `select set_match_result('w1', 1, 0, $1)`, [goals([{ door: 'kapot', assist: null }])]), /ongeldig doelpunt/);
+await fails(user(B, `select set_match_result('w1', 1, 0, $1)`, [goals([{ door: X, assist: null }])]), /alleen spelers en gastplekken/);
+await user(B, `select set_match_result('w1', 3, 1, $1)`, [goals([{ door: mA, assist: mC }, { door: null, assist: null }, { door: gast, assist: mA }])]);
+assert.deepEqual((await user(C, `select voor, tegen from match_results where wedstrijd_id = 'w1'`))[0], { voor: 3, tegen: 1 });
+assert.deepEqual((await user(C, `select nr, door, assist from match_goals where wedstrijd_id = 'w1' order by nr`)).map((r) => [r.nr, r.door, r.assist]),
+  [[1, mA, mC], [2, null, null], [3, gast, mA]], 'doelpunten in volgorde');
+await user(B, `select set_match_result('w1', 1, 1, $1)`, [goals([{ door: mC, assist: null }])]);
+assert.equal((await user(C, `select count(*)::int n from match_goals where wedstrijd_id = 'w1'`))[0].n, 1, 'wijzigen vervangt de doelpunten');
+await user(B, `select set_match_result('w1', 0, 2, '[]')`);
+await fails(user(B, `select adjust_stat($1, 'goals', 2)`, [mA]), /\+1 of/);
+await fails(user(B, `select adjust_stat($1, 'kaarten', 1)`, [mA]), /goals of assists/);
+await fails(user(C, `select adjust_stat($1, 'goals', 1)`, [mA]), /alleen voor spelercoach/);
+await user(B, `select adjust_stat($1, 'goals', 1)`, [mA]);
+await user(B, `select adjust_stat($1, 'goals', 1)`, [mA]);
+await user(B, `select adjust_stat($1, 'assists', -1)`, [mA]);
+assert.deepEqual((await user(C, `select goals, assists from stat_corrections where member_id = $1`, [mA]))[0], { goals: 2, assists: -1 });
+await fails(user(B, `select adjust_stat($1, 'goals', 1)`, [gast]), /alleen voor spelers/);
+await fails(user(B, `update stat_corrections set goals = 9 where true`), /permission denied/);
+await fails(user(B, `select require_player($1)`, [mA]), /permission denied/);
+assert.deepEqual((await db.query(`select action from audit_log where action in ('kratje_plus','kratje_min','uitslag','correctie') order by id`)).rows.map((r) => r.action),
+  ['kratje_plus', 'kratje_plus', 'kratje_plus', 'kratje_min', 'kratje_min', 'uitslag', 'uitslag', 'uitslag', 'correctie', 'correctie', 'correctie'], 'logboek');
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

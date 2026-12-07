@@ -197,13 +197,14 @@ function matchCard(c, id, tab = '') {
         <div><span>Wedstrijdnr.</span><b class="num">${w.nr}</b></div>
         <a class="btn ghost sm" href="${route}" target="_blank" rel="noopener noreferrer">${icon('ext')}Route</a>
       </div>
-      ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min}'</span>${icon('ball')}
+      ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min == null ? '' : `${g.min}'`}</span>${icon('ball')}
           <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist ? `<span class="muted small">assist ${esc(nm(c, g.assist))}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
         <p class="muted small">Doelpunten van gastplekken staan hier wel, maar tellen niet mee in de ranglijsten.</p>
         ${h2('Man of the Match')}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}</span><span class="muted small">${plural(w.motm.stemmen[k], 'stem', 'stemmen')}</span></span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
-      ${coachBar(c, gespeeld ? ['Uitslag wijzigen', 'Doelpunt toevoegen', 'Verslag schrijven'] : ['Verplaatsen', 'Afgelasten', 'Verzameltijd'])}`;
+      ${w.datum <= c.today ? editBar(c, `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>`) : ''}
+      ${coachBar(c, gespeeld ? ['Verslag schrijven'] : ['Verplaatsen', 'Afgelasten', 'Verzameltijd'])}`;
   } else if (tab === 'opstelling' && !gespeeld) {
     // Nog te spelen: de opstelling van de trainer (4 periodes); spelers zien hem pas als hij definitief is.
     const saved = c.lu.team[w.id];
@@ -224,12 +225,13 @@ function matchCard(c, id, tab = '') {
         ${coachBar(c, gespeeld ? ['Wissel invoeren', 'Laatste wissel ongedaan'] : ['Opstelling wijzigen', 'Naam gastplek', 'Publiceren'])}`;
     }
   } else if (tab === 'verloop') {
-    const ev = [...w.wissels.map((s) => ({ min: s.min, t: 'w', s })), ...w.goals.map((g) => ({ min: g.min, t: 'g', g }))].sort((a, b) => a.min - b.min);
+    const ev = [...w.wissels.map((s) => ({ min: s.min, t: 'w', s })), ...w.goals.filter((g) => g.min != null).map((g) => ({ min: g.min, t: 'g', g }))].sort((a, b) => a.min - b.min);
     body = !gespeeld ? empty('Het verloop staat hier tijdens en na de wedstrijd.', 'clock')
       : `<div class="list timeline-list">${[{ min: 0, t: 'k', label: 'Aftrap' }, ...ev.filter((e) => e.min <= 45), { min: 45, t: 'k', label: 'Rust' }, ...ev.filter((e) => e.min > 45), { min: 90, t: 'k', label: `Einde · ${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}` }]
         .map((e) => (e.t === 'k' ? `<div class="row static mark"><span class="min num">${e.min}'</span><span class="grow"><b>${esc(e.label)}</b></span></div>`
           : e.t === 'w' ? `<div class="row static"><span class="min num">${e.min}'</span>${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(nm(c, e.s.in))}</span><span class="muted small"><span class="out">▼</span> ${esc(nm(c, e.s.uit))}</span></span></div>`
             : `<div class="row static"><span class="min num">${e.min}'</span>${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`)).join('')}</div>
+        ${w.goals.some((g) => g.min == null) ? '<p class="muted small">Doelpunten zonder minuut staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}
         <p class="muted small">Doelpunten en kaarten als markeringen op de tijdlijn van de opstelling komen later (besluit §16 punt 8).</p>`;
   } else if (tab === 'stemming') {
     if (!gespeeld) body = empty('Stemmen kan na de wedstrijd, 48 uur lang. Je mag ook op jezelf stemmen.', 'star');
@@ -298,6 +300,22 @@ function pageCompetitie(c) {
   return page(c, { sec: 'statistieken', active: 'competitie', title: 'Competitie', back: 'statistieken', body });
 }
 
+// Los + en − per speler, voor als er bij de uitslag iets misging (in principe gaat alles via de uitslag).
+function correctBlock(c, kind, ranked) {
+  const n = new Map(ranked.map((r) => [r.key, r.n]));
+  const rows = players(c).map((m) => {
+    const k = m.username, v = n.get(k) ?? 0, label = kind === 'goals' ? 'goal' : 'assist';
+    return `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name ell">${esc(fullName(m))}</span>
+      <span class="stepper"><button class="btn ghost sm" data-action="stat-adj" data-key="${esc(k)}" data-kind="${kind}" data-d="-1" aria-label="${label} eraf bij ${esc(fullName(m))}"${v ? '' : ' disabled'}>−</button>
+      <b class="num">${v}</b><button class="btn ghost sm" data-action="stat-adj" data-key="${esc(k)}" data-kind="${kind}" data-d="1" aria-label="${label} erbij bij ${esc(fullName(m))}">+</button></span></div>`;
+  }).join('');
+  // open/dicht via ui, zodat het blok open blijft na elke + of −
+  const open = c.ui[`corr_${kind}`] === '1';
+  return `<div class="coachbar"><span class="kicker-dark">Spelercoach / coach</span>
+    <button class="btn ghost sm" data-action="ui" data-k="corr_${kind}" data-v="${open ? '0' : '1'}" aria-expanded="${open}">${open ? 'Corrigeren sluiten' : 'Corrigeren'}</button>
+    ${open ? `<p class="muted small m0">Goals en assists komen uit de uitslagen. Klopt er iets niet, corrigeer het hier per speler.</p><div class="list">${rows}</div>` : ''}</div>`;
+}
+
 function pageRanking(c, kind) {
   const f = c.ui[`rf_${kind}`] ?? 'alle';
   const counts = kind === 'topscorers' ? S.goalCounts(c.D, f) : S.assistCounts(c.D, f);
@@ -308,6 +326,7 @@ function pageRanking(c, kind) {
   const body = `${chips(`rf_${kind}`, f, [['alle', 'Alles'], ['thuis', 'Thuis'], ['uit', 'Uit']])}
     ${ranked.length ? tbl([['#', 'n'], ['Speler', 'wide'], [label, 'n'], ['Wed.', 'n'], ['Gem.', 'n']],
       rankRows(c, ranked, (r) => [[sel(r.key), 'n'], [(r.n / Math.max(1, sel(r.key))).toFixed(2).replace('.', ','), 'n muted']])) : empty('Nog niets ingevuld.')}
+    ${c.canEdit ? correctBlock(c, kind === 'topscorers' ? 'goals' : 'assists', S.ranking(kind === 'topscorers' ? S.goalCounts(c.D) : S.assistCounts(c.D))) : ''}
     <p class="muted small">Wed. = keer in de wedstrijdselectie · Gem. = per wedstrijd. ${kind === 'topscorers' ? `Eigen doelpunten van de tegenstander (${S.ownGoals(c.D)})` : 'Assists'}${gastN ? ` en ${kind === 'topscorers' ? 'doelpunten' : 'assists'} van gastplekken (${gastN})` : ''} tellen niet mee.</p>`;
   return page(c, { sec: 'statistieken', active: kind, title: kind === 'topscorers' ? 'Topscorers' : 'Assists', back: 'statistieken', body });
 }
@@ -583,10 +602,13 @@ function pageKratjes(c) {
   const first = order[0];
   const body = `${first ? `<div class="card hero">${av(c, first.key, 'lg')}<div><span class="kicker-dark">Aan de beurt</span><b>${esc(nm(c, first.key))}</b>
       <span class="muted small">${plural(first.n, 'kratje', 'kratjes')} gehaald · ${first.laatst ? `laatst ${esc(dShort(first.laatst))}` : 'nog nooit'}</span></div></div>` : ''}
-    ${h2('Volgorde')}${tbl([['#', 'n'], ['Speler', 'wide'], ['Kratjes', 'n'], ['Laatst', 'n']], order.filter(known(c)).map((o, i) => ({ hl: o.key === c.meKey, cells: [[i + 1, 'n'], [who(c, o.key), 'wide'], [o.n, 'n b'], [o.laatst ? esc(dShort(o.laatst)) : '–', 'n nowrap']] })))}
+    ${h2('Volgorde')}${tbl([['#', 'n'], ['Speler', 'wide'], ['Kratjes', 'n'], c.canEdit ? ['<span class="sr-only">Wijzigen</span>', 'n'] : ['Laatst', 'n']],
+      order.filter(known(c)).map((o, i) => ({ hl: o.key === c.meKey, cells: [[i + 1, 'n'], [who(c, o.key), 'wide'], [o.n, 'n b'],
+        ...(c.canEdit ? [] : [[o.laatst ? esc(dShort(o.laatst)) : '–', 'n nowrap']]),
+        ...(c.canEdit ? [[`<span class="stepper"><button class="btn ghost sm" data-action="crate" data-key="${esc(o.key)}" data-d="-1" aria-label="Kratje eraf bij ${esc(nm(c, o.key))}"${o.n ? '' : ' disabled'}>−</button><button class="btn ghost sm" data-action="crate" data-key="${esc(o.key)}" data-d="1" aria-label="Kratje erbij bij ${esc(nm(c, o.key))}">+</button></span>`, 'n']] : [])] })))}
     ${h2('Logboek')}<div class="list">${c.D.kratjes.slice().reverse().filter((k) => c.byKey.has(k.speler)).map((k) => `<div class="row static">${icon('beer')}<span class="grow"><span class="name">${esc(nm(c, k.speler))}</span><span class="muted small">${esc(dShort(k.datum))} · geregistreerd door ${esc(sn(c, k.door))}</span></span><b class="num">+1</b></div>`).join('')}</div>
     <p class="muted small">Wie het minst heeft gehaald is aan de beurt; bij gelijk aantal wie het langst geleden haalde, daarna op naam. Coaches en gastplekken doen niet mee.</p>
-    ${coachBar(c, ['Kratje registreren (+1)', 'Corrigeren (−1)'])}`;
+    ${c.canEdit ? '<p class="muted small">+ registreert een gehaald kratje (vandaag), − haalt het laatste kratje van die speler weg.</p>' : ''}`;
   return page(c, { sec: 'kantine', active: 'kratjes', title: 'Kratjes', back: 'kantine', body });
 }
 

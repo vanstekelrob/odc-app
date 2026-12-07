@@ -74,3 +74,13 @@ console.log('stats.test opstelling: alles goed');
   assert.deepEqual(v, { K: 'a', SP: 'b' }, 'origineel blijft');
 }
 console.log('stats.test zetten: alles goed');
+{
+  const D2 = structuredClone(D);
+  const before = S.goalCounts(D2).get('test_5') ?? 0;
+  D2.correcties = { test_5: { goals: 2, assists: -100 }, test_14: { goals: 1 } };
+  assert.equal(S.goalCounts(D2).get('test_5'), before + 2, 'correctie telt op');
+  assert.equal(S.assistCounts(D2).get('test_5'), 0, 'nooit onder 0');
+  assert.equal(S.goalCounts(D2, 'thuis').get('test_14') ?? 0, S.goalCounts(D, 'thuis').get('test_14') ?? 0, 'filter: zonder correcties');
+  assert.equal(S.playerStats(D2, 'test_5').goals, before + 2, 'spelerskaart telt correctie mee');
+}
+console.log('stats.test correcties: alles goed');
