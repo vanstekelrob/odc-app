@@ -29,7 +29,7 @@ const state = {
   ui: {},                   // filters en tabbladen van de pagina's
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
   editHome: false,
-  read: new Set(),          // gelezen meldingen (alleen op dit apparaat)
+  read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
   oauthError: null,         // foutmelding na terugkomst van Google
   lu: { mine: null, team: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
@@ -154,13 +154,13 @@ async function start() {
     await busy(null, async () => { await uploadMyPhoto(f); await loadCore(); });
   }
   if (state.me.must_change_password) return renderForcePassword();
-  state.read = new Set(readStore());
   render();
+  moveOldReads();
   if (state.oauthError) { toast(state.oauthError, true); state.oauthError = null; }
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -173,7 +173,9 @@ async function loadCore() {
     sb.from('match_results').select('wedstrijd_id,voor,tegen').then(must),
     sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
     sb.from('stat_corrections').select('member_id,goals,assists').then(must),
+    sb.from('notification_reads').select('note_id').then(must),
   ]);
+  state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
   state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
@@ -847,12 +849,24 @@ async function saveHome(btn, home, msg) {
   state.home = home; render(); toast(msg);
 }
 
-// Gelezen meldingen per account in localStorage (geen persoonsgegevens, alleen ids).
-const readKey = () => `odc-gelezen-${state.me.id}`;
-function readStore() { try { return JSON.parse(localStorage.getItem(readKey()) ?? '[]'); } catch { return []; } }
+// Gelezen meldingen per account in de database (alleen de id's). Meteen bijwerken op het scherm, opslaan op de achtergrond.
 function markRead(ids) {
-  ids.forEach((id) => state.read.add(id));
-  try { localStorage.setItem(readKey(), JSON.stringify([...state.read])); } catch { /* privémodus: alleen in dit scherm */ }
+  const nieuw = [...new Set(ids)].filter((id) => !state.read.has(id));
+  if (!nieuw.length) return;
+  nieuw.forEach((id) => state.read.add(id));
+  sb.rpc('mark_notes_read', { p_ids: nieuw.slice(0, 200) }).then(must).catch((e) => { console.error(e); toast(errText(e), true); });
+}
+// Eenmalig: wat vroeger alleen op dit apparaat stond (localStorage) naar het account overzetten.
+async function moveOldReads() {
+  const key = `odc-gelezen-${state.me.id}`;
+  let old = [];
+  try { old = JSON.parse(localStorage.getItem(key) ?? '[]'); } catch { /* kapot: negeren */ }
+  if (!Array.isArray(old) || !old.length) return;
+  const ids = old.filter((id) => typeof id === 'string' && /^[A-Za-z0-9:_-]{1,80}$/.test(id) && !state.read.has(id)).slice(0, 200);
+  const { error } = ids.length ? await sb.rpc('mark_notes_read', { p_ids: ids }) : { error: null };
+  if (error) return console.warn(error);
+  try { localStorage.removeItem(key); } catch { /* privémodus */ }
+  if (ids.length) { ids.forEach((id) => state.read.add(id)); render(); }
 }
 
 async function callAdminUser(body) {

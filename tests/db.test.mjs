@@ -291,6 +291,17 @@ await fails(user(B, `select require_player($1)`, [mA]), /permission denied/);
 assert.deepEqual((await db.query(`select action from audit_log where action in ('kratje_plus','kratje_min','uitslag','correctie') order by id`)).rows.map((r) => r.action),
   ['kratje_plus', 'kratje_plus', 'kratje_plus', 'kratje_min', 'kratje_min', 'uitslag', 'uitslag', 'uitslag', 'correctie', 'correctie', 'correctie'], 'logboek');
 
+// ── Gelezen meldingen: per account, alleen je eigen ──
+await user(C, `select mark_notes_read($1)`, [['aanw-t2026-12-10', 'ops-w8']]);
+await user(C, `select mark_notes_read($1)`, [['ops-w8', 'posities']]);
+assert.deepEqual((await user(C, `select note_id from notification_reads order by note_id`)).map((r) => r.note_id), ['aanw-t2026-12-10', 'ops-w8', 'posities'], 'dubbel = één keer');
+assert.equal((await user(A, `select * from notification_reads`)).length, 0, 'van een ander zie je niets');
+await fails(user(C, `select mark_notes_read($1)`, [['x y']]), /ongeldige melding/);
+await fails(user(C, `select mark_notes_read($1)`, [Array.from({ length: 201 }, (_, i) => `n${i}`)]), /te veel/);
+await fails(user(X, `select mark_notes_read($1)`, [['a']]), /geen teamlid/);
+await fails(user(C, `insert into notification_reads (member_id, note_id) values ($1, 'x')`, [mA]), /permission denied/);
+await user(C, `select mark_notes_read('{}')`);
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);
