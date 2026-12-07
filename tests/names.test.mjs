@@ -12,11 +12,12 @@ assert.equal(fullName({ ...ties, nickname: '  ' }), 'Ties T.', 'lege bijnaam tel
 assert.equal(fullName({ first_name: 'Gast 1', role: 'gast' }), 'Gast 1', 'gast zonder achternaam');
 assert.equal(initials(' ', ''), '');
 
-assert.equal(shortName(ties, [ties, rob]), 'carlo');
+assert.equal(shortName(ties, [ties, rob]), 'Ties', 'krappe plek: bijnaam valt weg');
 assert.equal(shortName(tom, [tom]), 'Tom', 'zonder bijnaam: voornaam');
 const tom2 = { id: 4, first_name: 'Tom', infix: null, last_name: 'Klaver', nickname: null };
 assert.equal(shortName(tom, [tom, tom2]), 'Tom vdB.', 'dubbele korte naam: initialen erachter');
 assert.equal(shortName(tom2, [tom, tom2]), 'Tom K.');
+assert.equal(shortName({ ...tom2, nickname: 'Klavertje' }, [tom, { ...tom2, nickname: 'Klavertje' }]), 'Tom K.', 'bijnaam voorkomt dubbele voornaam niet');
 
 assert.equal(avatarLetters(rob), 'RS');
 assert.equal(avatarLetters({ first_name: 'Gast 1' }), 'G1');

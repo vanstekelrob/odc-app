@@ -1,6 +1,6 @@
 // Naamweergave (concept §6.2). Puur: geen DOM, geen netwerk; getest in tests/names.test.mjs.
 //   Volledig: Voornaam "bijnaam" + initialen, bijv. Ties "carlo" T. of Rob "Robnaldo" vS.
-//   Kort (veld, klein vak): bijnaam, anders voornaam; bij gelijke korte namen de initialen erachter.
+//   Kort (veld, klein vak): alleen de voornaam, nooit de bijnaam; bij dezelfde voornaam de initialen erachter.
 
 // Tussenvoegsel: van elk woord de eerste letter klein; dan eerste letter achternaam als hoofdletter + punt.
 export function initials(infix, lastName) {
@@ -16,7 +16,7 @@ export function fullName(m) {
   return [m.first_name, nick && `"${nick}"`, initials(m.infix, m.last_name)].filter(Boolean).join(' ');
 }
 
-const short = (m) => ((m.nickname ?? '').trim() || m.first_name);
+const short = (m) => m.first_name.trim();
 
 // `others`: de lijst waarin de naam verschijnt, om dubbele korte namen te herkennen.
 export function shortName(m, others = []) {
