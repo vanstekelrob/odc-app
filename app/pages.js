@@ -179,7 +179,7 @@ function listProgramma(c) {
   const todo = ws.filter((w) => w.status !== 'gespeeld'), done = ws.filter((w) => w.status === 'gespeeld').reverse();
   const body = `${chips('prog', f, [['alle', 'Alles'], ['programma', 'Programma'], ['uitslagen', 'Uitslagen'], ['thuis', 'Thuis'], ['uit', 'Uit']])}
     ${ws.length ? `${todo.length ? `${h2('Programma')}${months(todo)}` : ''}${done.length ? `${h2('Uitslagen', ' <span class="muted small">nieuwste eerst</span>')}${months(done)}` : ''}` : empty('Geen wedstrijden met dit filter.')}
-    <p class="muted small">${plural(S.played(c.D).length, 'wedstrijd', 'wedstrijden')} gespeeld · ${plural(c.D.wedstrijden.length - S.played(c.D).length, 'wedstrijd', 'wedstrijden')} te spelen. Programma en uitslagen komen van Voetbal.nl.</p>
+    <p class="muted small">${plural(S.played(c.D).length, 'wedstrijd', 'wedstrijden')} gespeeld · ${plural(c.D.wedstrijden.length - S.played(c.D).length, 'wedstrijd', 'wedstrijden')} te spelen.</p>
     ${coachBar(c, ['Wedstrijd toevoegen', 'Wedstrijd verplaatsen', 'Afgelasten'])}`;
   return page(c, { sec: 'wedstrijden', active: 'wedstrijden/programma', title: 'Programma en uitslagen', back: 'wedstrijden', body });
 }
@@ -227,9 +227,7 @@ function matchCard(c, id, tab = '') {
         ${w.kaarten?.length ? `${h2('Kaarten')}<div class="list">${w.kaarten.map((k) => `<div class="row static">${cardChip(k.kleur)}<span class="grow name">${esc(name(k.speler))}</span><span class="muted small">${k.kleur === 'geel' ? 'Geel' : 'Rood'}</span></div>`).join('')}</div>` : ''}
         ${h2('Man of the Match')}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}</span><span class="muted small">${plural(w.motm.stemmen[k], 'stem', 'stemmen')}</span></span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
-      ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
-      ${w.datum <= c.today ? editBar(c, `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>`) : ''}
-      ${coachBar(c, gespeeld ? ['Verslag schrijven'] : ['Verplaatsen', 'Afgelasten'])}`;
+      ${w.datum <= c.today ? editBar(c, `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>`) : ''}`;
   } else if (tab === 'opstelling' && !gespeeld) {
     // Nog te spelen: de opstelling van de trainer (4 periodes); spelers zien hem pas als hij definitief is.
     const saved = c.lu.team[w.id];
@@ -256,8 +254,7 @@ function matchCard(c, id, tab = '') {
         .map((e) => (e.t === 'k' ? `<div class="row static mark"><span class="min num">${e.min}'</span><span class="grow"><b>${esc(e.label)}</b></span></div>`
           : e.t === 'w' ? `<div class="row static"><span class="min num">${e.min}'</span>${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(nm(c, e.s.in))}</span><span class="muted small"><span class="out">▼</span> ${esc(nm(c, e.s.uit))}</span></span></div>`
             : `<div class="row static"><span class="min num">${e.min}'</span>${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`)).join('')}</div>
-        ${w.goals.some((g) => g.min == null) ? '<p class="muted small">Doelpunten zonder minuut staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}
-        <p class="muted small">Doelpunten en kaarten als markeringen op de tijdlijn van de opstelling komen later (besluit §16 punt 8).</p>`;
+        ${w.goals.some((g) => g.min == null) ? '<p class="muted small">Doelpunten zonder minuut staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}`;
   } else if (tab === 'stemming') {
     if (!gespeeld) body = empty('Stemmen kan na de wedstrijd, 48 uur lang. Je mag ook op jezelf stemmen.', 'star');
     else {
@@ -272,8 +269,7 @@ function matchCard(c, id, tab = '') {
     const n = counts(c, w);
     body = `${gespeeld ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w, { view: false })}<p class="muted small m0">Wijzigen kan tot de aftrap.</p></div>`}
       ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
-      ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, list]) => (list.length ? `${h2(t, ` <span class="muted">(${list.length})</span>`)}<div class="list">${list.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
-      ${gespeeld ? '' : coachBar(c, ['Herinner wie niet reageerde'])}`;
+      ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, list]) => (list.length ? `${h2(t, ` <span class="muted">(${list.length})</span>`)}<div class="list">${list.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}`;
   } else return null;
   return page(c, { sec: 'wedstrijden', active: tab === 'opstelling' && w.id === S.nextMatch(c.D)?.id ? 'opstelling' : 'wedstrijden/programma', title: `${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${teamShort(w.tegenstander)}`, kicker: 'Wedstrijdkaart', back: 'wedstrijden/programma', band,
     body: `${tabs(`wedstrijd/${w.id}`, tab, MATCH_TABS)}${body}` });
@@ -421,7 +417,7 @@ function pageSeizoen(c, tab = '') {
         <div class="row static">${icon('chartbar')}<span class="grow"><span class="name">Langste reeks zonder verlies</span><span class="muted small">${plural(r.unbeaten, 'wedstrijd', 'wedstrijden')}, tot ${esc(dShort(r.unbeatenEnd.datum))}</span></span></div>
         <div class="row static">${icon('ball')}<span class="grow"><span class="name">Meeste doelpunten in één wedstrijd</span><span class="muted small">${r.mostGoals.voor} tegen ${esc(teamShort(r.mostGoals.tegenstander))} · ${esc(dShort(r.mostGoals.datum))}</span></span></div>
       </div>
-      <p class="muted small">Alles wordt berekend uit de ingevoerde wedstrijden. Oude seizoenen staan in de Excel van "Nieuw seizoen".</p>`;
+      <p class="muted small">Alles wordt berekend uit de ingevoerde wedstrijden.</p>`;
   } else if (tab === 'spelers') {
     const sort = c.ui.sq ?? 'selecties';
     const rows = players(c).map((m) => ({ m, s: S.playerStats(c.D, m.username) })).sort((a, b) => b.s[sort] - a.s[sort] || fullName(a.m).localeCompare(fullName(b.m), 'nl'));
@@ -429,7 +425,7 @@ function pageSeizoen(c, tab = '') {
       ${tbl([['Speler', 'wide'], ['Wed', 'n'], ['Min', 'n'], ['G', 'n'], ['A', 'n'], ['MotM', 'n']], rows.map(({ m, s }) => ({ hl: m.username === c.meKey, cells: [
         [`<span class="who">${c.avatar(m, 'sm')}<span class="ell">${esc(shortName(m, c.members))}</span></span>`, 'wide'], [s.selecties, `n${sort === 'selecties' ? ' b' : ''}`], [s.minuten, `n${sort === 'minuten' ? ' b' : ''}`],
         [s.goals, `n${sort === 'goals' ? ' b' : ''}`], [s.assists, `n${sort === 'assists' ? ' b' : ''}`], [s.motm, `n${sort === 'motm' ? ' b' : ''}`]] })))}
-      <p class="muted small">Tik op een kolomknop om te sorteren. Voorstel: dit tabblad staat niet in het concept, het is een idee in FM-stijl.</p>`;
+      <p class="muted small">Tik op een kolomknop om te sorteren.</p>`;
   } else if (tab === 'jezelf') {
     body = `<div class="card me-head">${c.avatar(c.me)}<div><b>${esc(fullName(c.me))}</b><div class="muted small">Jouw seizoen</div></div></div>${playerBlock(c, c.meKey)}`;
   } else return null;
@@ -494,7 +490,7 @@ function listAgenda(c) {
   const body = `${chips('ag', f, [['alle', 'Alles'], ['wedstrijd', 'Wedstrijden'], ['training', 'Training'], ['overig', 'Overig']])}
     ${chips('agw', when, [['komend', 'Komend'], ['geweest', 'Geweest']])}
     ${list.length ? [...groups].map(([k, l]) => `${h2(dMonth(`${k}-01`))}<div class="list">${l.map((a) => actRow(c, a, 'a')).join('')}</div>`).join('') : empty('Geen activiteiten met dit filter.', 'calendar')}
-    <p class="muted small">Je geeft per activiteit Aanwezig of Afwezig door, tot het begin. Wedstrijden zijn nog voorbeelddata.</p>
+    <p class="muted small">Je geeft per activiteit Aanwezig of Afwezig door, tot het begin.</p>
     ${editBar(c, `<button class="btn primary sm" data-action="act-new">${icon('plus')}Activiteit toevoegen</button>`)}`;
   return page(c, { sec: 'agenda', active: 'agenda/lijst', title: 'Agenda en aanwezigheid', back: 'agenda', body });
 }
@@ -513,7 +509,7 @@ function pageActiviteit(c, id) {
     ${future && !a.afgelast ? '' : viewBtn(a)}
     ${a.start && (future || a.afgelast) && Date.now() < a.start ? editBar(c, `<button class="btn ghost sm" data-action="act-edit" data-id="${a.id}">${icon('edit')}Wijzigen</button>
       <button class="btn ghost sm" data-action="act-cancel" data-id="${a.id}">${a.afgelast ? 'Toch laten doorgaan' : 'Afgelasten'}</button>`) : ''}
-    ${coachBar(c, future ? ['Herinner wie niet reageerde'] : ['Aanwezigheid corrigeren'])}`;
+    ${future ? '' : coachBar(c, ['Aanwezigheid corrigeren'])}`;
   return page(c, { sec: 'agenda', active: 'agenda/lijst', title: a.titel, kicker: SOORT[a.soort], back: 'agenda/lijst', band, body });
 }
 
