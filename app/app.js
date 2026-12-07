@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
-  ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } })
+  ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
   : null;
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
@@ -23,6 +23,7 @@ const state = {
   pendingPhoto: null,       // foto gekozen bij aanmelden, upload na eerste login
   teamTab: 'selectie', adminFilter: 'alle', adminQuery: '',
   lastRoute: null,
+  oauthError: null,         // foutmelding na terugkomst van Google
 };
 
 // ───────── Iconen (lijniconen, 24×24) ─────────
@@ -156,7 +157,8 @@ async function uploadMyPhoto(file) {
 async function boot() {
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
   if (!sb) { app.innerHTML = authFrame('<p class="notice">De app is nog niet gekoppeld aan de database.</p>'); return; }
-  state.session = (await sb.auth.getSession()).data.session;
+  state.session = (await sb.auth.getSession()).data.session; // wisselt ook een ?code= van Google in
+  readOAuthReturn();
   // Alleen bij een andere gebruiker opnieuw laden (niet bij elke tokenverversing).
   // setTimeout: geen Supabase-aanroepen binnen deze callback (kan anders vastlopen).
   sb.auth.onAuthStateChange((_event, session) => {
@@ -172,6 +174,21 @@ async function boot() {
   await start();
 }
 
+// Na Google: ?code=… of een fout (in query of hash) uit de adresbalk halen, zodat de router #/… houdt.
+const GOOGLE_ERRORS = {
+  signup_disabled: 'Dit Google-account hoort nog niet bij een teamaccount. Log in met je gebruikersnaam en koppel Google in je profiel.',
+  identity_already_exists: 'Dit Google-account is al gekoppeld aan een ander teamaccount.',
+  access_denied: 'Inloggen met Google is afgebroken.',
+};
+function readOAuthReturn() {
+  const q = new URLSearchParams(location.search);
+  const h = new URLSearchParams(location.hash.replace(/^#\/?/, ''));
+  const code = q.get('error_code') || h.get('error_code') || q.get('error') || h.get('error');
+  if (code) state.oauthError = GOOGLE_ERRORS[code] ?? (q.get('error_description') || h.get('error_description') || 'Inloggen met Google is mislukt.');
+  if (location.search || code) history.replaceState(null, '', location.pathname + (code ? '#/' : location.hash));
+}
+const backHere = () => location.origin + location.pathname;
+
 async function start() {
   if (!state.session) { state.me = null; return renderAuth(); }
   try { await loadCore(); } catch (e) {
@@ -186,6 +203,7 @@ async function start() {
   }
   if (state.me.must_change_password) return renderForcePassword();
   render();
+  if (state.oauthError) { toast(state.oauthError, true); state.oauthError = null; }
 }
 
 async function loadCore() {
@@ -211,6 +229,7 @@ async function loadPhotos() {
 const authFrame = (inner) => `<div class="auth"><div class="auth-logo"><img src="icons/wapen.png" alt="ODC-logo"><h1>ODC O23-3</h1></div>${inner}</div>`;
 
 function renderAuth() {
+  const oauthError = state.oauthError; state.oauthError = null;
   if (state.authView === 'signup') {
     app.innerHTML = authFrame(`
       <form data-form="signup" novalidate>
@@ -240,11 +259,13 @@ function renderAuth() {
       <form data-form="login" novalidate>
         <label>Gebruikersnaam <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
         <label>Wachtwoord <input type="password" name="password" autocomplete="current-password" required></label>
-        <p class="error" data-error hidden></p>
+        <p class="error" data-error ${oauthError ? '' : 'hidden'}>${esc(oauthError)}</p>
         <div class="actions">
           <button class="btn primary block" type="submit">Inloggen</button>
+          <button class="btn ghost block" type="button" data-action="google-login">Inloggen met Google</button>
           <button class="btn link" type="button" data-action="auth-view" data-view="signup">Account maken</button>
         </div>
+        <p class="muted small center">Inloggen met Google kan pas als je Google hebt gekoppeld in je profiel.</p>
         <p class="muted small center">Wachtwoord vergeten? Vraag de admin om een tijdelijk wachtwoord.</p>
       </form>`);
   }
@@ -419,6 +440,7 @@ function viewProfile() {
         <button class="btn primary" type="submit">Opslaan</button>
       </form>
     </div>
+    ${googleCard()}
     <div class="card">
       <form data-form="password" novalidate>
         <h2 class="form-title">Wachtwoord wijzigen</h2>
@@ -428,6 +450,18 @@ function viewProfile() {
       </form>
     </div>
     <div class="actions"><button class="btn ghost block" data-action="logout">Uitloggen</button></div>`;
+}
+
+// Alleen de gebruiker zelf ziet zijn Google-adres (uit de eigen sessie, niet uit de database-tabellen).
+function googleCard() {
+  const g = state.session.user.identities?.find((i) => i.provider === 'google');
+  return `<div class="card">
+    <h2 class="form-title">Inloggen met Google</h2>
+    ${g ? `<p class="m0">Gekoppeld aan <b>${esc(g.identity_data?.email ?? 'je Google-account')}</b></p>
+      <div class="btn-row"><button class="btn ghost" data-action="google-unlink">Ontkoppelen</button></div>`
+      : `<p class="muted m0">Koppel je Google-account, dan kun je voortaan ook met Google inloggen. Je gebruikersnaam en wachtwoord blijven werken.</p>
+      <div class="btn-row"><button class="btn ghost" data-action="google-link">Google koppelen</button></div>`}
+  </div>`;
 }
 
 // ── Beheer ──
@@ -551,6 +585,18 @@ async function adminAction(btn, id, question, fn, { keepOpen = true } = {}) {
 const ACTIONS = {
   'retry': () => start(),
   'auth-view': (el) => { state.authView = el.dataset.view; renderAuth(); },
+  'google-login': (el) => busy(el, async () => must(await sb.auth.signInWithOAuth({ provider: 'google', options: { redirectTo: backHere() } }))),
+  'google-link': (el) => busy(el, async () => must(await sb.auth.linkIdentity({ provider: 'google', options: { redirectTo: backHere() + '#/profiel' } }))),
+  'google-unlink': async (el) => {
+    if (!confirm('Google ontkoppelen? Je logt dan weer alleen in met gebruikersnaam en wachtwoord.')) return;
+    const ok = await busy(el, async () => {
+      const g = must(await sb.auth.getUserIdentities()).identities.find((i) => i.provider === 'google');
+      if (g) must(await sb.auth.unlinkIdentity(g));
+      state.session = must(await sb.auth.refreshSession()).session;
+      return true;
+    });
+    if (ok) { toast('Google ontkoppeld'); render(); }
+  },
   'logout': async (el) => { await busy(el, async () => must(await sb.auth.signOut())); },
   'team-tab': (el) => { state.teamTab = el.dataset.tab; render(); },
   'admin-filter': (el) => { state.adminFilter = el.dataset.filter; render(); },
