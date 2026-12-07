@@ -6,3 +6,6 @@ supabase/functions/.env
 
 # Impeccable-werkbestanden
 .impeccable/
+
+# Persoonlijke uitleg voor Rob, niet in de openbare repo
+uitleg/

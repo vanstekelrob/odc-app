@@ -214,3 +214,9 @@ label.btn { display: inline-flex; font-size: 1rem; }
 label.search { margin-bottom: 10px; }
 .highlight { background: var(--blue-soft); border-color: var(--blue); display: grid; gap: 8px; }
 .code-sm { font-size: 1.75rem; }
+
+/* Losse tekstpagina (privacy) */
+.doc { max-width: 40rem; margin: 0 auto; padding: 1.5rem 1.25rem 3rem; line-height: 1.55; }
+.doc h1 { margin: .75rem 0 .25rem; color: var(--blue); }
+.doc h2 { margin: 1.75rem 0 .4rem; font-size: 1.3rem; }
+.doc ul { padding-left: 1.25rem; }
