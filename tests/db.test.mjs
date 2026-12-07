@@ -319,6 +319,46 @@ await user(B, `select set_match_result('w2', 0, 0, '[]', '[]')`);
 assert.equal((await user(C, `select count(*)::int n from match_cards where wedstrijd_id = 'w2'`))[0].n, 0, 'lege lijst haalt alles weg');
 await fails(user(B, `insert into match_cards values ('w2', 1, $1, 'geel')`, [mA]), /permission denied/);
 
+// ── Kaart = automatisch boete (Geel/Rood), opnieuw gemaakt bij een nieuwe uitslag; gastplekken krijgen geen boete ──
+const kb = () => user(C, `select member_id, naam, bedrag::float b from fines where wedstrijd_id = 'w3' order by id`);
+await user(B, `select set_match_result('w3', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'geel' }, { speler: mC, kleur: 'rood' }, { speler: gast, kleur: 'geel' }])]);
+assert.deepEqual((await kb()).map((r) => [r.member_id, r.naam, r.b]), [[mA, 'Geel', 10], [mC, 'Rood', 25]], 'kaartboetes');
+await user(B, `select set_match_result('w3', 0, 0, '[]', $1)`, [cards([{ speler: mA, kleur: 'geel' }])]);
+assert.deepEqual((await kb()).map((r) => [r.member_id, r.naam]), [[mA, 'Geel']], 'nieuwe uitslag: boetes opnieuw');
+await user(B, `select set_match_result('w3', 0, 0, '[]')`);
+assert.equal((await kb()).length, 1, 'zonder kaarten-lijst blijven de boetes staan');
+await user(B, `select set_match_result('w3', 0, 0, '[]', '[]')`);
+assert.equal((await kb()).length, 0, 'kaarten weg = kaartboetes weg');
+
+// ── Polls: maken (spelercoach/coach), stemmen en wijzigen tot de deadline, anoniem ──
+const pollTot = (await db.query(`select (current_date + 3)::text d`)).rows[0].d;
+await fails(user(C, `select poll_add('Vraag?', array['a','b'], $1, null, false)`, [pollTot]), /alleen voor spelercoach/);
+await fails(user(B, `select poll_add('Vraag?', array['a'], $1, null, false)`, [pollTot]), /2 tot 8/);
+await fails(user(B, `select poll_add('Vraag?', array['a','A'], $1, null, false)`, [pollTot]), /hetzelfde/);
+await fails(user(B, `select poll_add(' ', array['a','b'], $1, null, false)`, [pollTot]), /vraag/);
+await fails(user(B, `select poll_add('Vraag?', array['a','b'], current_date - 1, null, false)`), /voorbij/);
+const p1 = (await user(B, `select poll_add(' Teamavond? ', array['Ja',' ','Nee'], $1, null, false) id`, [pollTot]))[0].id;
+assert.deepEqual((await user(C, `select vraag, opties from polls where id = $1`, [p1]))[0], { vraag: 'Teamavond?', opties: ['Ja', 'Nee'] }, 'lege antwoorden weg');
+await user(C, `select poll_vote($1, 0)`, [p1]);
+await user(C, `select poll_vote($1, 1)`, [p1]);
+await user(A, `select poll_vote($1, 1)`, [p1]);
+await fails(user(C, `select poll_vote($1, 2)`, [p1]), /onbekend antwoord/);
+await fails(user(X, `select poll_vote($1, 0)`, [p1]), /geen teamlid/);
+assert.deepEqual((await user(A, `select member_id, optie from poll_votes where poll_id = $1 order by member_id`, [p1])).length, 2, 'open poll: stemmen zichtbaar');
+assert.deepEqual((await user(C, `select optie, n from poll_counts() where poll_id = $1`, [p1])), [{ optie: 1, n: 2 }], 'wijzigen telt één keer');
+const p2 = (await user(B, `select poll_add('Geheim?', array['x','y'], $1, '20:00', true) id`, [pollTot]))[0].id;
+await user(C, `select poll_vote($1, 0)`, [p2]);
+await user(A, `select poll_vote($1, 1)`, [p2]);
+assert.equal((await user(C, `select * from poll_votes where poll_id = $1`, [p2])).length, 1, 'anoniem: alleen je eigen stem');
+assert.equal((await user(C, `select sum(n)::int s from poll_counts() where poll_id = $1`, [p2]))[0].s, 2, 'anoniem: aantallen wel');
+await db.query(`update polls set sluit_datum = current_date - 1 where id = $1`, [p2]);
+await fails(user(C, `select poll_vote($1, 1)`, [p2]), /gesloten/);
+await fails(user(C, `insert into poll_votes values ($1, $2, 0)`, [p1, mC]), /permission denied/);
+await fails(user(C, `select poll_delete($1)`, [p1]), /alleen voor spelercoach/);
+await user(B, `select poll_delete($1)`, [p1]);
+assert.equal((await user(C, `select * from poll_votes where poll_id = $1`, [p1])).length, 0, 'poll weg = stemmen weg');
+assert.equal((await user(X, `select * from polls`)).length, 0, 'geen teamlid ziet niets');
+
 // ── Boetepot: uitdelen en verwijderen door spelercoach/coach, geen open of betaald ──
 assert.equal((await user(C, `select count(*)::int n from fine_types`))[0].n, 25, 'boetelijst staat erin');
 await fails(user(C, `select fine_add($1, 'b3')`, [mA]), /alleen voor spelercoach/);

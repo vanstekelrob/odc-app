@@ -38,6 +38,14 @@ assert.deepEqual(pot2.rows.map((r) => [r.key, r.totaal, r.rank]), [['b', 10, 1],
 assert.equal(pot2.totaal, 22);
 const kr = S.cardRanking({ wedstrijden: [{ status: 'gespeeld', kaarten: [{ speler: 'a', kleur: 'geel' }, { speler: 'b', kleur: 'rood' }, { speler: 'gast:1', kleur: 'rood' }, { speler: 'c', kleur: 'geel' }, { speler: 'c', kleur: 'geel' }] }] });
 assert.deepEqual(kr.map((r) => [r.key, r.geel, r.rood, r.rank]), [['c', 2, 0, 1], ['b', 0, 1, 2], ['a', 1, 0, 3]], 'kaarten: meeste eerst, dan rood; gast telt niet');
+const lv = { wedstrijden: [
+  { id: 'a', datum: '2026-09-01', status: 'gespeeld', tegenstander: 'Club X O23-1' },
+  { id: 'b', datum: '2026-10-01', status: 'gespeeld', tegenstander: 'Club X O23-2' },
+  { id: 'c', datum: '2026-10-08', status: 'gespeeld', tegenstander: 'Club Y O23-1' },
+  { id: 'd', datum: '2026-12-12', status: 'gepland', tegenstander: 'Club X O23-1' },
+  { id: 'e', datum: '2026-12-19', status: 'gepland', tegenstander: 'Club Z O23-1' }] };
+assert.equal(S.lastVs(lv, lv.wedstrijden[3])?.id, 'b', 'laatste tegen dezelfde club, ander teamnummer telt mee');
+assert.equal(S.lastVs(lv, lv.wedstrijden[4]), null, 'nooit tegen gespeeld');
 const keys = ['rob', ...Array.from({ length: 15 }, (_, i) => `test_${i + 1}`)];
 const order = S.crateOrder(D, keys, (k) => k);
 assert.ok(order[0].n <= order.at(-1).n, 'minst gehaald staat bovenaan');

@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup } from './pages.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet } from './pages.js';
 import { periodAt, moveInLineup, POSITIES } from './stats.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
@@ -160,7 +160,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -175,8 +175,11 @@ async function loadCore() {
     sb.from('stat_corrections').select('member_id,goals,assists').then(must),
     sb.from('notification_reads').select('note_id').then(must),
     sb.from('fine_types').select('id,naam,bedrag').order('volgorde').then(must),
-    sb.from('fines').select('id,member_id,naam,bedrag,datum,door').order('id').then(must),
+    sb.from('fines').select('id,member_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
     sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur').order('nr').then(must),
+    sb.from('polls').select('id,vraag,opties,sluit_datum,sluit_tijd,anoniem,door,created_at').order('created_at', { ascending: false }).then(must),
+    sb.from('poll_votes').select('poll_id,member_id,optie').then(must),
+    sb.rpc('poll_counts').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -190,6 +193,7 @@ async function loadCore() {
   applyLineups(teamLineups, myLineup);
   applyCratesAndResults(crates, results, goals, corrections, cards);
   applyFines(fineTypes, fines);
+  applyPolls(polls, pollVotes, pollCounts);
   await loadPhotos();
 }
 
@@ -527,6 +531,8 @@ const LOG_TEXT = {
   activiteit_afgelast: (a, _t, d) => `${a} gelastte ${d.titel} van ${d.datum} af`,
   activiteit_terug: (a, _t, d) => `${a} liet ${d.titel} van ${d.datum} toch doorgaan`,
   kratje_plus: (a, t) => `${a} registreerde een kratje voor ${t}`,
+  poll_nieuw: (a, t, d) => `${a} maakte de poll "${d.vraag}"`,
+  poll_verwijderd: (a, t, d) => `${a} verwijderde de poll "${d.vraag}"`,
   boete_uitgedeeld: (a, t, d) => `${a} gaf ${t} een boete: ${d.boete} (${euro2(Number(d.bedrag))})`,
   boete_verwijderd: (a, t, d) => `${a} verwijderde de boete ${d.boete} (${euro2(Number(d.bedrag))}) van ${t}`,
   kratje_min: (a, t) => `${a} haalde een kratje van ${t} weg`,
@@ -605,6 +611,7 @@ const ACTIONS = {
     const key = el.closest('[data-lu]').dataset.lu, d = structuredClone(lineupDraft(ctx(), key));
     d[Number(el.dataset.per)] = null; state.luDraft[key] = d; render();
   },
+  'att-view': (el) => { const h = attendanceSheet(ctx(), el.dataset.id); if (!h) return; sheet.innerHTML = h; if (!sheet.open) sheet.showModal(); },
   'react': async (el) => {
     const a = findActivity(el.dataset.id);
     if (!a || a.reacties[state.me.username] === el.dataset.v) return;
@@ -613,11 +620,25 @@ const ACTIONS = {
     a.reacties[state.me.username] = el.dataset.v;
     render(); toast(el.dataset.v === 'ja' ? 'Opgeslagen: aanwezig' : 'Opgeslagen: afwezig');
   },
-  'poll-vote': (el) => {
+  'poll-vote': async (el) => {
+    const p = state.demo.polls.find((x) => x.id === el.dataset.id), i = Number(el.dataset.i);
+    if (!p || p.stemmen[state.me.username] === i) return;
+    if (!p.deadline) { p.stemmen[state.me.username] = i; render(); return toast('Voorbeeld: niet opgeslagen'); }
+    const ok = await busy(el, async () => { must(await sb.rpc('poll_vote', { p_poll: p.id, p_optie: i })); return true; });
+    if (ok) { await busy(null, refresh); toast('Stem opgeslagen'); }
+  },
+  'poll-new': () => openPollSheet(),
+  'poll-opt-add': (el) => {
+    const box = el.form.querySelector('[data-opts]'), n = box.querySelectorAll('input').length + 1;
+    if (n > 8) return toast('Hoogstens 8 antwoorden');
+    box.insertAdjacentHTML('beforeend', `<label>Antwoord ${n} <input type="text" name="optie" maxlength="80"></label>`);
+    box.lastElementChild.querySelector('input').focus();
+  },
+  'poll-del': async (el) => {
     const p = state.demo.polls.find((x) => x.id === el.dataset.id);
-    if (!p) return;
-    p.stemmen[state.me.username] = Number(el.dataset.i);
-    render(); toast('Voorbeeld: niet opgeslagen');
+    if (!p || !confirm(`Poll "${p.vraag}" verwijderen? De stemmen gaan ook weg.`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('poll_delete', { p_id: p.id })); return true; });
+    if (ok) { await busy(null, refresh); toast('Poll verwijderd'); }
   },
   // ── Kratjes, uitslag, correcties (spelercoach en coach) ──
   'crate': async (el) => {
@@ -640,7 +661,7 @@ const ACTIONS = {
     const b = state.demo.boetes.find((x) => String(x.id) === el.dataset.id);
     if (!b) return;
     const m = state.members.find((x) => x.username === b.speler);
-    if (!confirm(`Boete "${b.naam}" (${euro2(b.bedrag)}) van ${dShort(b.datum)} bij ${m ? fullName(m) : b.speler} verwijderen? Het logboek bewaart dat hij is verwijderd.`)) return;
+    if (!confirm(`Boete "${b.naam}" (${euro2(b.bedrag)}) van ${dShort(b.datum)} bij ${m ? fullName(m) : b.speler} verwijderen? Het logboek bewaart dat hij is verwijderd.${b.wedstrijd ? ' Let op: deze boete komt van een kaart; sla je de uitslag van die wedstrijd opnieuw op, dan komt hij terug. Haal dan de kaart weg.' : ''}`)) return;
     const ok = await busy(el, async () => { must(await sb.rpc('fine_delete', { p_id: Number(b.id) })); return true; });
     if (ok) { await busy(null, refresh); toast('Boete verwijderd'); }
   },
@@ -765,8 +786,56 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
 function applyFines(types, fines) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag) }));
-  state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag) }))
+  state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag), wedstrijd: f.wedstrijd_id }))
     .filter((f) => f.speler);
+}
+
+// Polls uit de database vervangen de voorbeeldpolls. Bij een anonieme poll komt alleen je eigen stem mee;
+// de aantallen komen voor elke poll uit poll_counts.
+function applyPolls(polls, votes, counts) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  state.demo.polls = polls.map((p) => ({
+    id: p.id, vraag: p.vraag, opties: p.opties, sluit: p.sluit_datum, tijd: p.sluit_tijd?.slice(0, 5) ?? null,
+    deadline: new Date(`${p.sluit_datum}T${p.sluit_tijd ?? '23:59'}`).getTime(), anoniem: p.anoniem, door: key.get(p.door),
+    stemmen: Object.fromEntries(votes.filter((v) => v.poll_id === p.id && key.has(v.member_id)).map((v) => [key.get(v.member_id), v.optie])),
+    tellingen: p.opties.map((_, i) => counts.find((x) => x.poll_id === p.id && x.optie === i)?.n ?? 0),
+  }));
+}
+
+function openPollSheet() {
+  const optRow = (n) => `<label>Antwoord ${n} <input type="text" name="optie" maxlength="80"${n <= 2 ? ' required' : ''}></label>`;
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>Poll maken</h2><div class="muted small">Iedereen kan stemmen en zijn stem wijzigen tot de deadline.</div></div></div>
+    <form data-form="poll" novalidate>
+      <label>Vraag <input type="text" name="vraag" maxlength="120" required></label>
+      <div data-opts class="poll-opts">${[1, 2, 3].map(optRow).join('')}</div>
+      <button type="button" class="btn ghost sm" data-action="poll-opt-add">${icon('plus')}Antwoord toevoegen</button>
+      <div class="field-row">
+        <label>Stemmen tot <input type="date" name="datum" min="${localDate()}" required></label>
+        <label>Tijd <span class="hint">Optioneel</span><input type="time" name="tijd"></label>
+      </div>
+      <label class="check"><input type="checkbox" name="anoniem">Anoniem (niemand ziet wie wat stemde)</label>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">Poll plaatsen</button>
+    </form>
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+
+async function savePoll(form) {
+  const f = new FormData(form), v = (k) => String(f.get(k) ?? '').trim();
+  const opties = f.getAll('optie').map((x) => String(x).trim()).filter(Boolean);
+  if (!v('vraag')) return formError(form, 'Vul een vraag in.');
+  if (opties.length < 2) return formError(form, 'Geef minstens 2 antwoorden.');
+  if (new Set(opties.map((x) => x.toLowerCase())).size !== opties.length) return formError(form, 'Twee antwoorden zijn hetzelfde.');
+  if (!v('datum')) return formError(form, 'Kies tot wanneer je kunt stemmen.');
+  if (new Date(`${v('datum')}T${v('tijd') || '23:59'}`).getTime() <= Date.now()) return formError(form, 'De deadline is al voorbij.');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => {
+    must(await sb.rpc('poll_add', { p_vraag: v('vraag'), p_opties: opties, p_sluit_datum: v('datum'), p_sluit_tijd: v('tijd') || null, p_anoniem: !!f.get('anoniem') })); return true;
+  });
+  if (!ok) return;
+  sheet.close(); await busy(null, refresh); toast('Poll geplaatst');
 }
 
 // Boete uitdelen: speler en boete uit de boetelijst (naam en bedrag legt de database vast).
@@ -813,7 +882,8 @@ function openResultSheet(w) {
       </div>
       <div data-goals>${goalRows(c, w.voor ?? 0, w.goals ?? [])}</div>
       <div class="goal-row"><b>Kaarten</b><div data-cards>${(w.kaarten ?? []).map((k) => cardRow(c, k)).join('')}</div>
-        <button type="button" class="btn ghost sm" data-action="card-add">${icon('plus')}Kaart toevoegen</button></div>
+        <button type="button" class="btn ghost sm" data-action="card-add">${icon('plus')}Kaart toevoegen</button>
+        <p class="muted small m0">Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p></div>
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">Opslaan</button>
     </form>
@@ -1021,6 +1091,7 @@ async function onSubmit(e) {
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
   if (kind === 'fine') return saveFine(form);
+  if (kind === 'poll') return savePoll(form);
 }
 
 async function login(form) {

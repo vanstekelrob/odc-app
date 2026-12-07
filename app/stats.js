@@ -100,6 +100,10 @@ export function playerStats(D, key) {
   };
 }
 
+// Laatste gespeelde wedstrijd tegen dezelfde club (teamnummer telt niet mee), vóór wedstrijd w.
+const club = (t) => t.replace(/\s+O\d+-\d+$/, '').trim().toLowerCase();
+export const lastVs = (D, w) => played(D).filter((x) => x.id !== w.id && x.datum < w.datum && club(x.tegenstander) === club(w.tegenstander)).at(-1) ?? null;
+
 // Kaarten (Rob 2026-12-07): per speler geel en rood uit de uitslagen; meeste kaarten bovenaan, bij gelijk aantal
 // de meeste rode. Gastplekken tellen niet mee.
 export function cardRanking(D) {

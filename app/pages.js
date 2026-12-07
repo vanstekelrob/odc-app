@@ -16,8 +16,8 @@ export const SECTIONS = {
     pages: [['statistieken', 'Overzicht'], ['competitie', 'Competitie'], ['topscorers', 'Topscorers'], ['assists', 'Assists'], ['kaarten', 'Kaarten'], ['motm', 'Man of the Match'], ['seizoen', 'Seizoen']] },
   agenda: { title: 'Agenda', icon: 'calendar', nav: 'agenda', desc: 'Trainingen, wedstrijden, aanwezigheid en rijschema',
     pages: [['agenda', 'Overzicht'], ['agenda/lijst', 'Agenda'], ['rijschema', 'Rijschema']] },
-  team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf, spelerskaarten en transfers',
-    pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf'], ['transfers', 'Transfers']] },
+  team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf en spelerskaarten',
+    pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
   kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot en kratjes',
     pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes']] },
   nieuws: { title: 'Nieuws', icon: 'news', nav: 'meer', desc: 'Mededelingen, berichten en polls',
@@ -79,6 +79,12 @@ const panel = ({ href, title, red, wide, body, more = 'Bekijk' }) =>
     <div class="panel-b">${body}</div></a>`;
 
 // Wedstrijdregel (div in panelen, a in lijsten).
+// "Vorige keer": laatste uitslag tegen dezelfde club, als die er is (verzoek Rob 2026-12-07).
+function lastVsLine(c, w) {
+  const v = S.lastVs(c.D, w);
+  if (!v) return '';
+  return `<span>${icon('swap')}Vorige keer: <b class="num">${v.odcThuis ? v.voor : v.tegen}-${v.odcThuis ? v.tegen : v.voor}</b> ${v.odcThuis ? 'thuis' : 'uit'} ${formChips([S.result(v)])} <span class="muted">${esc(dShort(v.datum))}</span></span>`;
+}
 function matchRow(w, tag = 'div') {
   const right = w.status === 'gespeeld'
     ? `<span class="score-sm num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</span>${formChips([S.result(w)])}`
@@ -101,11 +107,24 @@ function pitch(c, veld, { small = false, tiny = false } = {}) {
 }
 
 const myReaction = (c, a) => a.reacties[c.meKey];
-function reactButtons(c, a) {
+// Knop onder de keuze: toont in een venster wie aanwezig, afwezig of nog niet gereageerd heeft (verzoek Rob 2026-12-07).
+const viewBtn = (a) => `<button class="btn ghost sm block" data-action="att-view" data-id="${esc(a.id)}">${icon('people')}Bekijk aanwezigheid</button>`;
+export function attendanceSheet(c, id) {
+  const a = S.agenda(c.D).find((x) => x.id === id);
+  if (!a) return null;
+  const n = counts(c, a);
+  const group = (t, l) => (l.length ? `${h2(t, ` <span class="muted">(${l.length})</span>`)}<div class="list">${l.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '');
+  return `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>Aanwezigheid</h2><div class="muted small">${esc(a.titel ?? `Wedstrijd tegen ${teamShort(a.tegenstander)}`)} · ${esc(dShort(a.datum))}</div></div></div>
+    ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
+    ${group('Aanwezig', n.ja)}${group('Afwezig', n.nee)}${group('Geen reactie', n.geen)}
+    <button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
+}
+function reactButtons(c, a, { view = true } = {}) {
   const r = myReaction(c, a);
   return `<div class="seg" role="group" aria-label="Jouw aanwezigheid">
     <button class="${r === 'ja' ? 'on ja' : ''}" aria-pressed="${r === 'ja'}" data-action="react" data-id="${a.id}" data-v="ja">${icon('check')}Aanwezig</button>
-    <button class="${r === 'nee' ? 'on nee' : ''}" aria-pressed="${r === 'nee'}" data-action="react" data-id="${a.id}" data-v="nee">${icon('x')}Afwezig</button></div>`;
+    <button class="${r === 'nee' ? 'on nee' : ''}" aria-pressed="${r === 'nee'}" data-action="react" data-id="${a.id}" data-v="nee">${icon('x')}Afwezig</button></div>${view ? viewBtn(a) : ''}`;
 }
 // Wie hoort in de aanwezigheidslijst: spelers en spelercoaches (coaches niet, besluit §16 punt 1).
 function counts(c, a) {
@@ -128,6 +147,7 @@ function hubWedstrijden(c) {
         <span>${icon('pin')}${esc(next.locatie.naam)}, ${esc(next.locatie.plaats.replace(POSTCODE, ''))}</span>
         <span>${icon('clock')}Verzamelen: ${esc(next.verzamelen ?? 'volgt')}</span>
         <span>${icon('check')}Jij: ${statusBadge(myReaction(c, next))}</span>
+        ${lastVsLine(c, next)}
         ${next.rijders.length ? `<span>${icon('car')}Rijden: ${next.rijders.map((k) => esc(sn(c, k))).join(', ')}</span>` : ''}
       </div>` }));
   }
@@ -152,10 +172,11 @@ function hubWedstrijden(c) {
 function listProgramma(c) {
   const f = c.ui.prog ?? 'alle';
   const ws = c.D.wedstrijden.filter((w) => f === 'alle' || (f === 'programma' ? w.status !== 'gespeeld' : f === 'uitslagen' ? w.status === 'gespeeld' : S.where(w) === f));
-  const groups = new Map();
-  for (const w of ws) { const k = w.datum.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(w); }
+  const byMonth = (list) => { const g = new Map(); for (const w of list) { const k = w.datum.slice(0, 7); if (!g.has(k)) g.set(k, []); g.get(k).push(w); } return [...g]; };
+  const months = (list) => byMonth(list).map(([k, l]) => `<h3 class="list-title small">${esc(dMonth(`${k}-01`))}</h3><div class="list">${l.map((w) => matchRow(w, 'a')).join('')}</div>`).join('');
+  const todo = ws.filter((w) => w.status !== 'gespeeld'), done = ws.filter((w) => w.status === 'gespeeld').reverse();
   const body = `${chips('prog', f, [['alle', 'Alles'], ['programma', 'Programma'], ['uitslagen', 'Uitslagen'], ['thuis', 'Thuis'], ['uit', 'Uit']])}
-    ${ws.length ? [...groups].map(([k, list]) => `${h2(dMonth(`${k}-01`))}<div class="list">${list.map((w) => matchRow(w, 'a')).join('')}</div>`).join('') : empty('Geen wedstrijden met dit filter.')}
+    ${ws.length ? `${todo.length ? `${h2('Programma')}${months(todo)}` : ''}${done.length ? `${h2('Uitslagen', ' <span class="muted small">nieuwste eerst</span>')}${months(done)}` : ''}` : empty('Geen wedstrijden met dit filter.')}
     <p class="muted small">${plural(S.played(c.D).length, 'wedstrijd', 'wedstrijden')} gespeeld · ${plural(c.D.wedstrijden.length - S.played(c.D).length, 'wedstrijd', 'wedstrijden')} te spelen. Programma en uitslagen komen van Voetbal.nl.</p>
     ${coachBar(c, ['Wedstrijd toevoegen', 'Wedstrijd verplaatsen', 'Afgelasten'])}`;
   return page(c, { sec: 'wedstrijden', active: 'wedstrijden/programma', title: 'Programma en uitslagen', back: 'wedstrijden', body });
@@ -190,7 +211,7 @@ function matchCard(c, id, tab = '') {
   if (tab === '') {
     const loc = w.locatie;
     const route = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${loc.naam}, ${loc.adres}, ${loc.plaats}`)}`;
-    body = `
+    body = `${gespeeld ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w)}</div>`}
       <div class="card info">
         <div><span>Datum</span><b>${esc(dLong(w.datum))}</b></div>
         <div><span>Aftrap</span><b>${esc(w.tijd ?? (gespeeld ? 'niet bekend' : 'volgt'))}</b></div>
@@ -248,7 +269,7 @@ function matchCard(c, id, tab = '') {
     }
   } else if (tab === 'aanwezig') {
     const n = counts(c, w);
-    body = `${gespeeld ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w)}<p class="muted small m0">Wijzigen kan tot de aftrap.</p></div>`}
+    body = `${gespeeld ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w, { view: false })}<p class="muted small m0">Wijzigen kan tot de aftrap.</p></div>`}
       ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
       ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, list]) => (list.length ? `${h2(t, ` <span class="muted">(${list.length})</span>`)}<div class="list">${list.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
       ${gespeeld ? '' : coachBar(c, ['Herinner wie niet reageerde'])}`;
@@ -348,7 +369,7 @@ function pageKaarten(c) {
   const body = `${kpis([[tot.geel, 'Geel'], [tot.rood, 'Rood', 'red']], 2)}
     ${rows.length ? tbl([['#', 'n'], ['Speler', 'wide'], [`${cardChip('geel')}<span class="sr-only">Geel</span>`, 'n'], [`${cardChip('rood')}<span class="sr-only">Rood</span>`, 'n']],
       rows.map((r) => ({ hl: r.key === c.meKey, cells: [[rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [r.geel, 'n b'], [r.rood, 'n b red']] }))) : empty('Nog geen kaarten.', 'shield')}
-    <p class="muted small">Kaarten worden ingevuld bij de uitslag op de wedstrijdkaart. Meeste kaarten bovenaan, bij gelijk aantal de meeste rode. Gastplekken tellen niet mee. Een kaart geeft niet vanzelf een boete.</p>`;
+    <p class="muted small">Kaarten worden ingevuld bij de uitslag op de wedstrijdkaart. Meeste kaarten bovenaan, bij gelijk aantal de meeste rode. Gastplekken tellen niet mee. Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p>`;
   return page(c, { sec: 'statistieken', active: 'kaarten', title: 'Kaarten', back: 'statistieken', body });
 }
 
@@ -488,7 +509,7 @@ function pageActiviteit(c, id) {
       : `<div class="card between"><span>Jij was</span>${statusBadge(myReaction(c, a))}</div>`}
     ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
     <progress class="bar" max="${n.totaal}" value="${n.ja.length}"></progress>
-    ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, l]) => (l.length ? `${h2(t, ` <span class="muted">(${l.length})</span>`)}<div class="list">${l.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
+    ${future && !a.afgelast ? '' : viewBtn(a)}
     ${a.start && (future || a.afgelast) && Date.now() < a.start ? editBar(c, `<button class="btn ghost sm" data-action="act-edit" data-id="${a.id}">${icon('edit')}Wijzigen</button>
       <button class="btn ghost sm" data-action="act-cancel" data-id="${a.id}">${a.afgelast ? 'Toch laten doorgaan' : 'Afgelasten'}</button>`) : ''}
     ${coachBar(c, future ? ['Herinner wie niet reageerde'] : ['Aanwezigheid corrigeren'])}`;
@@ -511,24 +532,13 @@ function pageRijschema(c) {
 }
 
 // ═════════ TEAM ═════════
-function transfersList(c) {
-  const ev = [];
-  for (const m of c.realMembers) {
-    if (m.role === 'gast' || m.is_hidden) continue;
-    ev.push({ d: m.created_at, m, t: 'in' });
-    if (m.archived_at) ev.push({ d: m.archived_at, m, t: 'uit' });
-  }
-  return ev.sort((a, b) => b.d.localeCompare(a.d));
-}
 function hubTeam(c) {
   const sel = players(c), staf = c.members.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
-  const tr = transfersList(c).slice(0, 3);
   const p = [
     panel({ href: 'selectie', title: 'Selectie', wide: true, more: 'Alle spelers', body: `
       ${kpis([[sel.length, 'Spelers'], [staf.length, 'Staf'], [c.members.filter((m) => m.role === 'gast').length, 'Gastplekken']], 3)}
       <div class="avatars">${sel.slice(0, 10).map((m) => c.avatar(m, 'sm')).join('')}${sel.length > 10 ? `<span class="more-n">+${sel.length - 10}</span>` : ''}</div>` }),
     panel({ href: 'selectie/staf', title: 'Staf', more: 'Staf', body: staf.length ? `<div class="list flat">${staf.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'coach' ? 'red' : 'blue', m.role === 'coach' ? 'Coach' : 'Spelercoach')}</div>`).join('')}</div>` : '<p class="muted m0">Nog geen staf.</p>' }),
-    panel({ href: 'transfers', title: 'Transfers', red: true, more: 'Alle transfers', body: tr.length ? `<div class="list flat">${tr.map((e) => `<div class="row static">${c.avatar(e.m, 'sm')}<span class="grow"><span class="name">${esc(fullName(e.m))}</span><span class="muted small">${e.t === 'in' ? 'nieuw in de selectie' : 'vertrokken'} · ${esc(dShort(e.d.slice(0, 10)))}</span></span></div>`).join('')}</div>` : '<p class="muted m0">Nog geen transfers.</p>' }),
   ];
   return page(c, { sec: 'team', active: 'team', title: 'Team', body: `<div class="panels">${p.join('')}</div>` });
 }
@@ -562,16 +572,6 @@ function pageSpeler(c, username) {
   return page(c, { sec: 'team', active: 'selectie', title: 'Spelerskaart', kicker: 'Team', back: 'selectie', band, body: playerBlock(c, m.username) });
 }
 
-function pageTransfers(c) {
-  const ev = transfersList(c);
-  const groups = new Map();
-  for (const e of ev) { const k = e.d.slice(0, 10); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
-  const body = `${kpis([[ev.filter((e) => e.t === 'in').length, 'Nieuw', 'blue'], [ev.filter((e) => e.t === 'uit').length, 'Vertrokken', 'red']], 2)}
-    ${ev.length ? [...groups].map(([d, l]) => `${h2(dLong(d))}<div class="list">${l.map((e) => `<div class="row static">${c.avatar(e.m, 'sm')}<span class="grow"><span class="name">${esc(fullName(e.m))}</span><span class="muted small">${e.t === 'in' ? 'Nieuw in de selectie' : 'Vertrokken'}</span></span>${badge(e.t === 'in' ? 'blue' : 'red', e.t === 'in' ? 'In' : 'Uit')}</div>`).join('')}</div>`).join('') : empty('Nog geen transfers.', 'swap')}
-    <p class="muted small">Echte gegevens: de lijst vult zich vanzelf bij een nieuw account en bij archiveren.</p>
-    ${coachBar(c, ['Notitie toevoegen'])}`;
-  return page(c, { sec: 'team', active: 'transfers', title: 'Transfers', back: 'team', body });
-}
 
 // ═════════ KANTINE ═════════
 function hubKantine(c) {
@@ -618,7 +618,7 @@ function pageBoetepot(c, tab = '') {
         <span class="muted small">${row ? `${euro(row.totaal)} · ${plural(row.aantal, 'boete', 'boetes')} · plek ${row.rank} in de stand` : 'Nog geen boetes'}</span></div></div>
       ${isPlayer ? editBar(c, fineBtn(c, key)) : ''}
       ${list.length ? `<div class="list">${list.map((b) => `<div class="row static">${icon('euro')}<span class="grow"><span class="name">${esc(b.naam)}</span>
-        <span class="muted small">${esc(dShort(b.datum))} · van ${esc(sn(c, b.door))}</span></span><b class="num">${euro2(b.bedrag)}</b>
+        <span class="muted small">${esc(dShort(b.datum))} · van ${esc(sn(c, b.door))}${b.wedstrijd ? ` · kaart${(() => { const w = c.D.wedstrijden.find((x) => x.id === b.wedstrijd); return w ? ` tegen ${esc(teamShort(w.tegenstander))}` : ''; })()}` : ''}</span></span><b class="num">${euro2(b.bedrag)}</b>
         ${c.canEdit ? `<button class="btn ghost sm" data-action="fine-del" data-id="${esc(String(b.id))}" aria-label="Boete ${esc(b.naam)} van ${esc(dShort(b.datum))} verwijderen">${icon('x')}</button>` : ''}</div>`).join('')}</div>` : empty('Geen boetes.', 'euro')}`;
     return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'boetepot', body });
   } else return null;
@@ -642,7 +642,10 @@ function pageKratjes(c) {
 
 // ═════════ NIEUWS ═════════
 const pinned = (c) => c.D.berichten.find((b) => b.vast) ?? null;
-const openPolls = (c) => c.D.polls.filter((p) => p.sluit >= c.D.vandaag);
+// Echte polls hebben een deadline (ms); voorbeeldpolls sluiten aan het eind van de voorbeelddag.
+const pollOpen = (c, p) => (p.deadline ? Date.now() < p.deadline : p.sluit >= c.D.vandaag);
+const openPolls = (c) => c.D.polls.filter((p) => pollOpen(c, p));
+const pollDeadline = (p) => `${dShort(p.sluit)}${p.tijd ? ` ${p.tijd}` : ''}`;
 function pollOption(c, p, o) {
   if (typeof o === 'string') return esc(o);
   const w = c.D.wedstrijden.find((x) => x.id === o.wedstrijd);
@@ -653,7 +656,7 @@ function hubNieuws(c) {
   const p = [];
   if (pin) p.push(panel({ href: 'berichten', title: 'Mededeling', red: true, wide: true, more: 'Lees', body: `<b>${esc(pin.titel)}</b><p class="m0 small">${esc(pin.tekst)}</p><p class="m0 small muted">${esc(dShort(pin.datum))} · ${esc(sn(c, pin.door))}</p>` }));
   p.push(panel({ href: 'berichten', title: 'Laatste berichten', more: 'Alle berichten', body: `<div class="list flat">${rest.map((b) => `<div class="row static">${icon('news')}<span class="grow"><span class="name">${esc(b.titel)}</span><span class="muted small">${esc(dShort(b.datum))}</span></span></div>`).join('')}</div>` }));
-  p.push(panel({ href: 'polls', title: 'Polls', more: 'Alle polls', body: op.length ? op.map((x) => `<b>${esc(x.vraag)}</b><p class="m0 small muted">sluit ${esc(dShort(x.sluit))} · ${x.stemmen[c.meKey] !== undefined ? 'jij hebt gestemd' : '<span class="red b">jij hebt nog niet gestemd</span>'}</p>`).join('') : '<p class="muted m0">Geen open polls.</p>' }));
+  p.push(panel({ href: 'polls', title: 'Polls', more: 'Alle polls', body: op.length ? op.map((x) => `<b>${esc(x.vraag)}</b><p class="m0 small muted">sluit ${esc(pollDeadline(x))} · ${x.stemmen[c.meKey] !== undefined ? 'jij hebt gestemd' : '<span class="red b">jij hebt nog niet gestemd</span>'}</p>`).join('') : '<p class="muted m0">Geen open polls.</p>' }));
   return page(c, { sec: 'nieuws', active: 'nieuws', title: 'Nieuws', body: `<div class="panels">${p.join('')}</div>` });
 }
 
@@ -668,22 +671,28 @@ function pageBerichten(c) {
 
 function pagePolls(c) {
   const card = (p) => {
-    const open = p.sluit >= c.D.vandaag, mine = p.stemmen[c.meKey];
-    const tally = p.opties.map((_, i) => Object.values(p.stemmen).filter((v) => v === i).length);
+    const open = pollOpen(c, p), mine = p.stemmen[c.meKey];
+    const tally = p.tellingen ?? p.opties.map((_, i) => Object.values(p.stemmen).filter((v) => v === i).length);
     const tot = tally.reduce((a, b) => a + b, 0), max = Math.max(1, ...tally);
     const showResult = !open || mine !== undefined;
+    // Open poll: elk antwoord is een knop, ook na je stem (wijzigen kan tot de deadline).
+    const opt = (o, i) => {
+      const inner = `<span class="grow">${pollOption(c, p, o)}${mine === i ? ` ${badge('blue', 'Jouw stem')}` : ''}</span>${showResult ? `<b class="num">${tally[i]}</b>
+        <progress class="bar${tally[i] === max ? '' : ' grey'}" max="${max}" value="${tally[i]}"></progress>
+        ${!p.anoniem ? `<span class="muted small voters">${Object.entries(p.stemmen).filter(([, v]) => v === i).map(([k]) => esc(sn(c, k))).join(', ')}</span>` : ''}` : ''}`;
+      return open ? `<button class="opt btn-opt${mine === i ? ' mine' : ''}" data-action="poll-vote" data-id="${esc(p.id)}" data-i="${i}" aria-pressed="${mine === i}">${inner}</button>`
+        : `<div class="opt${mine === i ? ' mine' : ''}">${inner}</div>`;
+    };
     return `<article class="card poll"><div class="between"><h2>${esc(p.vraag)}</h2>${open ? badge('blue', 'Open') : badge('grey', 'Gesloten')}</div>
-      <p class="muted small m0">${open ? `Sluit ${esc(dShort(p.sluit))}` : `Gesloten ${esc(dShort(p.sluit))}`} · ${p.anoniem ? 'anoniem' : 'stemmen zichtbaar'} · ${plural(tot, 'stem', 'stemmen')}</p>
-      <div class="opts">${p.opties.map((o, i) => (showResult
-        ? `<div class="opt${mine === i ? ' mine' : ''}"><span class="grow">${pollOption(c, p, o)}${mine === i ? ` ${badge('blue', 'Jouw stem')}` : ''}</span><b class="num">${tally[i]}</b>
-            <progress class="bar${tally[i] === max ? '' : ' grey'}" max="${max}" value="${tally[i]}"></progress>
-            ${!p.anoniem ? `<span class="muted small voters">${Object.entries(p.stemmen).filter(([, v]) => v === i).map(([k]) => esc(sn(c, k))).join(', ')}</span>` : ''}</div>`
-        : `<button class="btn ghost block" data-action="poll-vote" data-id="${p.id}" data-i="${i}">${pollOption(c, p, o)}</button>`)).join('')}</div>
-      ${open && mine === undefined ? '<p class="muted small m0">De uitslag zie je na je stem of na het sluiten.</p>' : ''}</article>`;
+      <p class="muted small m0">${open ? `Stemmen kan tot ${esc(pollDeadline(p))}` : `Gesloten ${esc(pollDeadline(p))}`} · ${p.anoniem ? 'anoniem' : 'stemmen zichtbaar'} · ${plural(tot, 'stem', 'stemmen')}</p>
+      <div class="opts">${p.opties.map(opt).join('')}</div>
+      ${open ? `<p class="muted small m0">${mine === undefined ? 'Tik op een antwoord. De uitslag zie je na je stem of na het sluiten.' : 'Je kunt je stem wijzigen tot de deadline.'}</p>` : ''}
+      ${c.canEdit && p.deadline ? `<div class="btn-row start"><button class="btn ghost sm" data-action="poll-del" data-id="${esc(p.id)}">${icon('x')}Poll verwijderen</button></div>` : ''}</article>`;
   };
-  const body = `${openPolls(c).map(card).join('') || empty('Geen open polls.', 'poll')}
-    ${h2('Gesloten')}${c.D.polls.filter((p) => p.sluit < c.D.vandaag).map(card).join('') || empty('Nog geen gesloten polls.', 'poll')}
-    ${coachBar(c, ['Poll maken'])}`;
+  const closed = c.D.polls.filter((p) => !pollOpen(c, p));
+  const body = `${editBar(c, `<button class="btn primary sm" data-action="poll-new">${icon('plus')}Poll maken</button>`)}
+    ${openPolls(c).map(card).join('') || empty('Geen open polls.', 'poll')}
+    ${h2('Gesloten')}${closed.map(card).join('') || empty('Nog geen gesloten polls.', 'poll')}`;
   return page(c, { sec: 'nieuws', active: 'polls', title: 'Polls', back: 'nieuws', body });
 }
 
@@ -697,6 +706,7 @@ export function notifications(c) {
   if (tr) out.push({ id: `aanw-${tr.id}`, ic: 'calendar', t: `Geef je aanwezigheid door voor de training van ${dShort(tr.datum)}`, href: 'agenda', d: c.D.vandaag });
   if (next?.rijders.includes(c.meKey)) out.push({ id: `rit-${next.id}`, ic: 'car', t: `Je bent aan de beurt om te rijden: ${dShort(next.datum)} naar ${teamShort(next.tegenstander)}`, href: 'agenda', d: c.D.vandaag });
   if (next?.gepubliceerd) out.push({ id: `ops-${next.id}`, ic: 'field', t: `De opstelling tegen ${teamShort(next.tegenstander)} is gepubliceerd`, href: 'wedstrijden', d: c.D.vandaag });
+  for (const p of openPolls(c).filter((x) => x.deadline && x.stemmen[c.meKey] === undefined)) out.push({ id: `poll-${p.id}`, ic: 'poll', t: `Nieuwe poll: ${p.vraag}`, href: 'polls', d: c.today });
   const pin = pinned(c);
   if (pin) out.push({ id: `med-${pin.id}`, ic: 'news', t: `Nieuwe mededeling: ${pin.titel}`, href: 'nieuws', d: pin.datum });
   const fine = c.D.boetes.filter((b) => b.speler === c.meKey).at(-1);
@@ -787,8 +797,6 @@ export const WIDGETS = {
     render: (c, size) => { const sel = players(c);
       if (size === 'klein') return mini('Selectie', sel.length, 'spelers');
       return `<p class="m0 small"><b>${sel.length}</b> spelers</p><div class="avatars">${sel.slice(0, 12).map((m) => c.avatar(m, 'sm')).join('')}</div>`; } },
-  transfers: { title: 'Transfers', hub: 'team', sizes: ['hoog'], desc: 'Wie er nieuw is of vertrok',
-    render: (c) => { const ev = transfersList(c).slice(0, 6); return ev.length ? listRows(ev.map((e) => `<li><span class="grow ell">${esc(shortName(e.m, c.members))}</span>${badge(e.t === 'in' ? 'blue' : 'red', e.t === 'in' ? 'In' : 'Uit')}</li>`)) : null; } },
   boetepot: { title: 'Boetepot', hub: 'kantine', red: true, sizes: ['hoog', 'klein'], desc: 'Wat er in de pot zit en de stand',
     render: (c, size) => { const pot = S.finePot(c.D);
       if (size === 'klein') return mini('Boetepot', `<span class="red">${euro(pot.totaal)}</span>`, 'in de pot');
@@ -804,7 +812,7 @@ export const WIDGETS = {
   polls: { title: 'Polls', hub: 'nieuws', sizes: ['hoog', 'klein'], desc: 'Open polls en of jij al stemde',
     render: (c, size) => { const op = openPolls(c);
       if (size === 'klein') return mini('Polls', op.length, op.length === 1 ? 'open poll' : 'open polls');
-      return op.length ? op.map((p) => `<b>${esc(p.vraag)}</b><p class="m0 small muted">sluit ${esc(dShort(p.sluit))}</p><p class="m0 small">${p.stemmen[c.meKey] !== undefined ? 'Jij hebt gestemd' : '<b class="red">Nog niet gestemd</b>'}</p>`).join('') : null; } },
+      return op.length ? op.map((p) => `<b>${esc(p.vraag)}</b><p class="m0 small muted">sluit ${esc(pollDeadline(p))}</p><p class="m0 small">${p.stemmen[c.meKey] !== undefined ? 'Jij hebt gestemd' : '<b class="red">Nog niet gestemd</b>'}</p>`).join('') : null; } },
   coachtaken: { title: 'Coachtaken', hub: null, sizes: ['hoog'], editOnly: true, desc: 'Wat er nog moet gebeuren (alleen spelercoach en coach)',
     render: (c) => { const next = S.nextMatch(c.D), tr = upcoming(c).find((a) => a.soort === 'training');
       const items = [];
@@ -895,7 +903,6 @@ export function sectionRoute(c, r) {
     case 'team': return one(hubTeam(c));
     case 'selectie': return one(listSelectie(c, b ?? ''));
     case 'speler': return one(pageSpeler(c, b));
-    case 'transfers': return one(pageTransfers(c));
     case 'kantine': return one(hubKantine(c));
     case 'boetepot': return one(pageBoetepot(c, b ?? ''));
     case 'kratjes': return one(pageKratjes(c));
@@ -907,7 +914,7 @@ export function sectionRoute(c, r) {
   }
 }
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
-  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', transfers: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING MAKEN (iedereen: eigen opstelling; spelercoach/coach: de echte voor de volgende wedstrijd) ═════════
