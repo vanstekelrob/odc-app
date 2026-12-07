@@ -76,7 +76,7 @@ main { padding: 16px 16px calc(var(--nav-h) + var(--safe-b) + 24px); max-width: 
 .empty { color: var(--muted); text-align: center; padding: 32px 16px; }
 .empty svg { width: 40px; height: 40px; margin: 0 auto 8px; color: var(--line); }
 
-.notice { background: var(--red-soft); border-left: 4px solid var(--red); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+.notice { background: var(--red-soft); border: 1px solid #F5C2C5; border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
 
 /* Homepage: 1 groot, 2 hoog naast elkaar, 4 klein op één rij (concept §8). */
 .home { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
