@@ -141,6 +141,20 @@ const actions = (await user(A, `select action from audit_log order by id`)).map(
 for (const a of ['aanmelding', 'rol', 'admin_aan', 'admin_uit', 'teamcode_vernieuwd', 'gearchiveerd', 'teruggezet', 'profiel_opgeschoond'])
   assert.ok(actions.includes(a), `logboek bevat ${a}`);
 
+// ── Homepage-indeling: alleen je eigen, alleen geldige vorm ──
+const home = ['wedstrijd_volgende', 'competitie', 'topscorers', 'training', 'boetepot', 'kratjes', 'motm'];
+await user(B, `select set_my_home($1)`, [home]);
+assert.deepEqual((await user(B, `select home from member_prefs`))[0].home, home, 'eigen indeling bewaard');
+assert.equal((await user(A, `select * from member_prefs`)).length, 0, 'indeling van een ander niet zichtbaar');
+await fails(user(B, `select set_my_home($1)`, [home.slice(0, 6)]), /ongeldige indeling/);
+await fails(user(B, `select set_my_home($1)`, [[...home.slice(0, 6), 'competitie']]), /ongeldige indeling/, 'geen dubbel onderwerp');
+await fails(user(B, `select set_my_home($1)`, [[...home.slice(0, 6), 'X; drop']]), /ongeldige indeling/);
+await fails(user(B, `insert into member_prefs (member_id, home) values ($1, $2)`, [mA, home]), /permission denied/);
+await fails(as('anon', null, `select set_my_home($1)`, [home]), /permission denied/);
+await fails(user(X, `select set_my_home($1)`, [home]), /geen teamlid/);
+await user(B, `select set_my_home(null)`);
+assert.equal((await user(B, `select * from member_prefs`)).length, 0, 'standaard herstellen');
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

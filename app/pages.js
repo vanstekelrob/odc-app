@@ -1,0 +1,850 @@
+// Concept van alle pagina's (2026-12-07): portaal → hubs → eindpagina's, in de stijl van de menu's van Football Manager.
+//   Portaal (homepage): kiesbare vakken; elk vak linkt naar een hub, nooit naar een eindpagina.
+//   Hub: overzicht van één sectie met vaste panelen; elk paneel linkt naar een eindpagina (of een tussenlaag).
+//   Tussenlaag: een lijst waaruit je één item kiest (programma, agenda, selectie).
+//   Eindpagina: alles over één onderwerp; daar klik je niet verder door.
+// De gegevens komen voorlopig uit DEMO (voorbeelddata); alleen teamleden en de homepage-indeling zijn echt.
+import { esc, icon, dShort, dLong, dDay, dMon, dMonth, daysBetween, euro, euro2 } from './html.js';
+import { fullName, shortName } from './names.js';
+import * as S from './stats.js';
+
+// ───────── Secties en hun pagina's (de subnavigatie bovenaan, zoals in FM) ─────────
+export const SECTIONS = {
+  wedstrijden: { title: 'Wedstrijden', icon: 'ball', nav: 'wedstrijden', desc: 'Programma, uitslagen, wedstrijdkaart en opstelling',
+    pages: [['wedstrijden', 'Overzicht'], ['wedstrijden/programma', 'Programma'], ['opstelling', 'Opstelling']] },
+  statistieken: { title: 'Statistieken', icon: 'chartbar', nav: 'statistieken', desc: 'Competitie, topscorers, assists, Man of the Match en seizoen',
+    pages: [['statistieken', 'Overzicht'], ['competitie', 'Competitie'], ['topscorers', 'Topscorers'], ['assists', 'Assists'], ['motm', 'Man of the Match'], ['seizoen', 'Seizoen']] },
+  agenda: { title: 'Agenda', icon: 'calendar', nav: 'agenda', desc: 'Trainingen, wedstrijden, aanwezigheid en rijschema',
+    pages: [['agenda', 'Overzicht'], ['agenda/lijst', 'Agenda'], ['rijschema', 'Rijschema']] },
+  team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf, spelerskaarten en transfers',
+    pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf'], ['transfers', 'Transfers']] },
+  kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot en kratjes',
+    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes']] },
+  nieuws: { title: 'Nieuws', icon: 'news', nav: 'meer', desc: 'Mededelingen, berichten en polls',
+    pages: [['nieuws', 'Overzicht'], ['berichten', 'Berichten'], ['polls', 'Polls']] },
+};
+
+// ───────── Kleine bouwstenen ─────────
+const mem = (c, k) => c.byKey.get(k);
+const nm = (c, k) => { const m = mem(c, k); return m ? fullName(m) : 'Onbekend'; };
+const sn = (c, k) => { const m = mem(c, k); return m ? shortName(m, c.members) : 'Onbekend'; };
+const av = (c, k, cls = 'sm') => c.avatar(mem(c, k) ?? { first_name: '?' }, cls);
+const known = (c) => (r) => c.byKey.has(r.key);
+const players = (c) => c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
+const teamShort = (t) => t.replace(/\s+O23-\d+$/, '');
+const POSTCODE = /^\d{4}\s?[A-Z]{2}\s+/; // '5404NH Uden' → 'Uden'
+const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0);
+const plural = (n, een, veel) => `${n} ${n === 1 ? een : veel}`;
+const RES_LABEL = { W: 'winst', G: 'gelijk', V: 'verlies' };
+// "Test10 (2), Test2, e.d." in de volgorde van scoren.
+function scorers(c, w) {
+  const n = new Map();
+  for (const g of w.goals) { const k = g.door === 'eigen' ? 'e.d.' : sn(c, g.door); n.set(k, (n.get(k) ?? 0) + 1); }
+  return [...n].map(([k, x]) => (x > 1 ? `${k} (${x})` : k)).join(', ');
+}
+
+const badge = (cls, txt) => `<span class="badge ${cls}">${esc(txt)}</span>`;
+const formChips = (list) => `<span class="form" role="img" aria-label="Vorm: ${list.map((x) => RES_LABEL[x]).join(', ')}">${list.map((x) => `<i class="${x}">${x}</i>`).join('')}</span>`;
+const rk = (n) => `<span class="rk${n <= 3 ? ` r${n}` : ''}">${n}</span>`;
+const kpis = (items, cols = 4) => `<div class="kpis c${cols}">${items.map(([v, l, cls = '']) => `<div class="kpi ${cls}"><b>${esc(v)}</b><span>${esc(l)}</span></div>`).join('')}</div>`;
+const empty = (txt, ic = 'news') => `<div class="card empty">${icon(ic)}<p>${esc(txt)}</p></div>`;
+const h2 = (txt, extra = '') => `<h2 class="list-title">${esc(txt)}${extra}</h2>`;
+const coachBar = (c, labels) => (c.canEdit
+  ? `<div class="coachbar"><span class="kicker-dark">Spelercoach / coach</span><div class="btn-row start">${labels.map((l) => `<button class="btn ghost sm" data-action="concept">${esc(l)}</button>`).join('')}</div></div>` : '');
+const chips = (key, cur, opts) => `<div class="chips">${opts.map(([v, l]) => `<button aria-pressed="${cur === v}" data-action="ui" data-k="${key}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
+const tabs = (base, cur, opts) => `<nav class="tabs" aria-label="Onderdelen">${opts.map(([v, l]) => `<a href="#/${base}${v ? `/${v}` : ''}"${cur === v ? ' aria-current="page"' : ''}>${esc(l)}</a>`).join('')}</nav>`;
+const statusBadge = (r) => (r === 'ja' ? badge('blue', 'Aanwezig') : r === 'nee' ? badge('red', 'Afwezig') : badge('grey', 'Geen reactie'));
+const tbl = (head, rows) => `<div class="tbl-wrap"><table class="tbl"><thead><tr>${head.map(([h, cls = '']) => `<th class="${cls}" scope="col">${h}</th>`).join('')}</tr></thead>
+  <tbody>${rows.map((r) => `<tr${r.hl ? ' class="hl"' : ''}>${r.cells.map(([v, cls = '']) => `<td class="${cls}">${v}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+const who = (c, k) => `<span class="who">${av(c, k)}<span class="ell">${esc(nm(c, k))}</span></span>`;
+
+// Paginaframe: blauwe sectiekop + subnavigatie van de sectie.
+function page(c, { sec, active, title, back = null, kicker, band = '', body }) {
+  const s = SECTIONS[sec];
+  const sub = s ? `<nav class="subnav" aria-label="${esc(s.title)}">${s.pages.map(([href, label]) =>
+    `<a href="#/${href}"${href === active ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : '';
+  return `<header class="sec">
+      <div class="sec-row">${back ? `<a class="back" href="#/${back}" aria-label="Terug">${icon('back')}</a>` : `<span class="sec-ic">${icon(s?.icon ?? 'home')}</span>`}
+        <div class="grow"><span class="kicker">${esc(kicker ?? (s && s.title !== title ? s.title : 'ODC O23-3'))}</span><h1>${esc(title)}</h1></div>
+        <span class="demo-tag" title="Deze pagina toont voorbeelddata">Voorbeeld</span></div>${band}
+    </header>${sub}<div class="pg">${body}</div>`;
+}
+
+// Paneel op een hub: kop met titel en "Alles ›", het hele paneel is één link.
+const panel = ({ href, title, red, wide, body, more = 'Bekijk' }) =>
+  `<a class="panel${red ? ' red' : ''}${wide ? ' wide' : ''}" href="#/${href}">
+    <div class="panel-h"><span>${esc(title)}</span><span class="more">${esc(more)}${icon('chevron')}</span></div>
+    <div class="panel-b">${body}</div></a>`;
+
+// Wedstrijdregel (div in panelen, a in lijsten).
+function matchRow(w, tag = 'div') {
+  const right = w.status === 'gespeeld'
+    ? `<span class="score-sm num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</span>${formChips([S.result(w)])}`
+    : `<span class="badge blue">${esc(w.tijd ?? 'tijd volgt')}</span>`;
+  const href = tag === 'a' ? ` href="#/wedstrijd/${w.id}"` : '';
+  return `<${tag} class="row${tag === 'div' ? ' static' : ''}"${href}>
+    <span class="dateblk${w.status === 'gespeeld' ? '' : ' next'}"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
+    <span class="grow"><span class="name">${esc(teamShort(w.tegenstander))}</span><span class="muted small">${w.odcThuis ? 'Thuis' : 'Uit'} · ronde ${w.ronde}</span></span>
+    ${right}</${tag}>`;
+}
+
+// Het veld (4-3-3) met de spelers op hun plek.
+function pitch(c, veld, { small = false } = {}) {
+  return `<div class="pitch${small ? ' small' : ''}" role="img" aria-label="Opstelling">
+    <i class="pl-line"></i><i class="pl-circle"></i><i class="pl-box pl-top"></i><i class="pl-box pl-bot"></i>
+    ${c.D.formatie.map((p) => { const k = veld[p]; return `<span class="pl p-${p}">${av(c, k, 'pl-av')}<span class="pl-n">${esc(sn(c, k))}</span></span>`; }).join('')}
+  </div>`;
+}
+
+const myReaction = (c, a) => a.reacties[c.meKey];
+function reactButtons(c, a) {
+  const r = myReaction(c, a);
+  return `<div class="seg" role="group" aria-label="Jouw aanwezigheid">
+    <button class="${r === 'ja' ? 'on ja' : ''}" aria-pressed="${r === 'ja'}" data-action="react" data-id="${a.id}" data-v="ja">${icon('check')}Aanwezig</button>
+    <button class="${r === 'nee' ? 'on nee' : ''}" aria-pressed="${r === 'nee'}" data-action="react" data-id="${a.id}" data-v="nee">${icon('x')}Afwezig</button></div>`;
+}
+// Wie hoort in de aanwezigheidslijst: spelers en spelercoaches (coaches niet, besluit §16 punt 1).
+function counts(c, a) {
+  const ps = players(c);
+  const ja = ps.filter((m) => a.reacties[m.username] === 'ja'), nee = ps.filter((m) => a.reacties[m.username] === 'nee');
+  return { ja, nee, geen: ps.filter((m) => !a.reacties[m.username]), totaal: ps.length };
+}
+const countLine = (n) => `<span class="cnt"><b class="blue">${n.ja.length}</b> aanwezig · <b class="red">${n.nee.length}</b> afwezig · <b>${n.geen.length}</b> geen reactie</span>`;
+
+// ═════════ WEDSTRIJDEN ═════════
+function hubWedstrijden(c) {
+  const next = S.nextMatch(c.D), last = S.lastMatch(c.D), rec = S.record(c.D);
+  const p = [];
+  if (next) {
+    const dagen = daysBetween(c.D.vandaag, next.datum);
+    p.push(panel({ href: `wedstrijd/${next.id}`, title: 'Volgende wedstrijd', wide: true, more: 'Wedstrijdkaart', body: `
+      <div class="score"><span class="team${next.odcThuis ? ' odc' : ''}">${esc(teamShort(next.thuis))}</span><span class="vs">${esc(next.tijd ?? '–')}</span><span class="team${next.odcThuis ? '' : ' odc'}">${esc(teamShort(next.uit))}</span></div>
+      <p class="center m0 small"><b>${esc(dLong(next.datum))}</b> · ${dagen === 0 ? 'vandaag' : `over ${plural(dagen, 'dag', 'dagen')}`}</p>
+      <div class="facts">
+        <span>${icon('pin')}${esc(next.locatie.naam)}, ${esc(next.locatie.plaats.replace(POSTCODE, ''))}</span>
+        <span>${icon('clock')}Verzamelen: ${esc(next.verzamelen ?? 'volgt')}</span>
+        <span>${icon('check')}Jij: ${statusBadge(myReaction(c, next))}</span>
+        ${next.rijders.length ? `<span>${icon('car')}Rijden: ${next.rijders.map((k) => esc(sn(c, k))).join(', ')}</span>` : ''}
+      </div>` }));
+  }
+  if (last) {
+    p.push(panel({ href: `wedstrijd/${last.id}`, title: 'Laatste uitslag', more: 'Wedstrijdkaart', body: `
+      <div class="score"><span class="team${last.odcThuis ? ' odc' : ''}">${esc(teamShort(last.thuis))}</span><span class="res num">${last.odcThuis ? last.voor : last.tegen}-${last.odcThuis ? last.tegen : last.voor}</span><span class="team${last.odcThuis ? '' : ' odc'}">${esc(teamShort(last.uit))}</span></div>
+      <p class="center m0 small muted">${esc(dShort(last.datum))} · ${formChips([S.result(last)])}</p>
+      <p class="m0 small"><b>Doelpunten:</b> ${last.goals.length ? esc(scorers(c, last)) : 'geen'}</p>
+      <p class="m0 small"><b>Man of the Match:</b> ${esc(last.motm.winnaars.map((k) => sn(c, k)).join(', '))}</p>` }));
+  }
+  const recent = S.played(c.D).slice(-4).reverse();
+  p.push(panel({ href: 'wedstrijden/programma', title: 'Programma en uitslagen', more: 'Alles', body: `
+    <div class="between"><span class="small muted">Vorm (laatste 5)</span>${formChips(rec.vorm.slice(-5))}</div>
+    <div class="list flat">${[...(next ? [next] : []), ...recent].map((w) => matchRow(w)).join('')}</div>` }));
+  if (next?.gepubliceerd) {
+    p.push(panel({ href: 'opstelling', title: 'Opstelling', more: 'Volledig', body: `
+      <p class="m0 small muted">Tegen ${esc(teamShort(next.tegenstander))} · 4-3-3</p>${pitch(c, next.basis, { small: true })}` }));
+  }
+  return page(c, { sec: 'wedstrijden', active: 'wedstrijden', title: 'Wedstrijden', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+function listProgramma(c) {
+  const f = c.ui.prog ?? 'alle';
+  const ws = c.D.wedstrijden.filter((w) => f === 'alle' || (f === 'programma' ? w.status !== 'gespeeld' : f === 'uitslagen' ? w.status === 'gespeeld' : S.where(w) === f));
+  const groups = new Map();
+  for (const w of ws) { const k = w.datum.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(w); }
+  const body = `${chips('prog', f, [['alle', 'Alles'], ['programma', 'Programma'], ['uitslagen', 'Uitslagen'], ['thuis', 'Thuis'], ['uit', 'Uit']])}
+    ${ws.length ? [...groups].map(([k, list]) => `${h2(dMonth(`${k}-01`))}<div class="list">${list.map((w) => matchRow(w, 'a')).join('')}</div>`).join('') : empty('Geen wedstrijden met dit filter.')}
+    <p class="muted small">${plural(S.played(c.D).length, 'wedstrijd', 'wedstrijden')} gespeeld · ${plural(c.D.wedstrijden.length - S.played(c.D).length, 'wedstrijd', 'wedstrijden')} te spelen. Programma en uitslagen komen van Voetbal.nl.</p>
+    ${coachBar(c, ['Wedstrijd toevoegen', 'Wedstrijd verplaatsen', 'Afgelasten'])}`;
+  return page(c, { sec: 'wedstrijden', active: 'wedstrijden/programma', title: 'Programma en uitslagen', back: 'wedstrijden', body });
+}
+
+// Veld en bank op minuut m (gespeeld) of zoals gepubliceerd (gepland). Ook gebruikt bij het schuiven over de tijdlijn.
+function lineupBlock(c, w, minute) {
+  const gespeeld = w.status === 'gespeeld';
+  const veld = S.lineupAt(w, minute);
+  const bank = w.selectie.filter((k) => !Object.values(veld).includes(k));
+  const chip = (k, cls) => `<span class="bench ${cls}">${av(c, k)}<span>${esc(sn(c, k))}</span></span>`;
+  const afwezig = gespeeld ? [] : players(c).map((m) => m.username).filter((k) => w.reacties[k] === 'nee' && !w.selectie.includes(k));
+  return `${gespeeld ? `<p class="muted small m0">Minuut <b class="num">${minute}</b> · ${minute === 0 ? 'basisopstelling' : 'zo stond het veld op dat moment'}</p>` : ''}
+    ${pitch(c, veld)}
+    ${h2(gespeeld ? 'Bank op deze minuut' : 'Bank')}
+    ${bank.length ? `<div class="benchrow">${bank.map((k) => chip(k, gespeeld || w.reacties[k] === 'ja' ? 'ja' : 'nee')).join('')}</div>` : '<p class="muted small">Niemand op de bank.</p>'}
+    ${afwezig.length ? `${h2('Afwezig')}<div class="benchrow">${afwezig.map((k) => chip(k, 'nee')).join('')}</div>` : ''}`;
+}
+
+const MATCH_TABS = [['', 'Overzicht'], ['opstelling', 'Opstelling'], ['verloop', 'Verloop'], ['stemming', 'MotM'], ['aanwezig', 'Aanwezig']];
+function matchCard(c, id, tab = '') {
+  const w = c.D.wedstrijden.find((x) => x.id === id);
+  if (!w) return null;
+  const gespeeld = w.status === 'gespeeld';
+  const band = `<div class="score band">
+      <span class="team">${esc(w.thuis)}</span>
+      ${gespeeld ? `<span class="res num">${w.odcThuis ? w.voor : w.tegen} - ${w.odcThuis ? w.tegen : w.voor}</span>` : `<span class="vs num">${esc(w.tijd ?? '–')}</span>`}
+      <span class="team">${esc(w.uit)}</span></div>
+    <p class="band-sub">${esc(dLong(w.datum))} · ronde ${w.ronde} · ${gespeeld ? `${esc(RES_LABEL[S.result(w)])}` : 'nog te spelen'}</p>`;
+  const name = (k) => (k === 'eigen' ? 'Eigen doelpunt tegenstander' : nm(c, k));
+  let body = '';
+  if (tab === '') {
+    const loc = w.locatie;
+    const route = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${loc.naam}, ${loc.adres}, ${loc.plaats}`)}`;
+    body = `
+      <div class="card info">
+        <div><span>Datum</span><b>${esc(dLong(w.datum))}</b></div>
+        <div><span>Aftrap</span><b>${esc(w.tijd ?? (gespeeld ? 'niet bekend' : 'volgt'))}</b></div>
+        ${gespeeld ? '' : `<div><span>Verzamelen</span><b>${esc(w.verzamelen ?? 'volgt')}</b></div>`}
+        <div><span>Locatie</span><b>${esc(loc.naam)}<br><span class="muted small">${esc(loc.adres)}, ${esc(loc.plaats)} · ${esc(loc.veld)}</span></b></div>
+        <div><span>Wedstrijdnr.</span><b class="num">${w.nr}</b></div>
+        <a class="btn ghost sm" href="${route}" target="_blank" rel="noopener noreferrer">${icon('ext')}Route</a>
+      </div>
+      ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min}'</span>${icon('ball')}
+          <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist ? `<span class="muted small">assist ${esc(nm(c, g.assist))}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
+        <p class="muted small">Doelpunten van gastplekken staan hier wel, maar tellen niet mee in de ranglijsten.</p>
+        ${h2('Man of the Match')}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}</span><span class="muted small">${plural(w.motm.stemmen[k], 'stem', 'stemmen')}</span></span>${icon('star')}</div>`).join('')}</div>` : ''}
+      ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
+      ${h2('Verslag')}${empty('Nog geen verslag.', 'edit')}
+      ${coachBar(c, gespeeld ? ['Uitslag wijzigen', 'Doelpunt toevoegen', 'Verslag schrijven'] : ['Verplaatsen', 'Afgelasten', 'Verzameltijd'])}`;
+  } else if (tab === 'opstelling') {
+    if (!w.gepubliceerd) body = empty('De opstelling is nog niet gepubliceerd.', 'field');
+    else {
+      const minute = gespeeld ? Number(c.ui[`min_${w.id}`] ?? 0) : 0;
+      body = `
+        ${gespeeld ? `<label class="timeline">Tijdlijn <span class="muted small">schuif om te zien wie er op elk moment stond</span>
+          <input type="range" min="0" max="90" step="1" value="${minute}" data-input="minute" data-id="${w.id}" list="wissel-min" aria-label="Minuut">
+          <datalist id="wissel-min">${w.wissels.map((s) => `<option value="${s.min}"></option>`).join('')}</datalist></label>` : '<p class="muted small">Formatie 4-3-3 · gepubliceerd door de coach</p>'}
+        <div data-lineup>${lineupBlock(c, w, minute)}</div>
+        <p class="muted small">Blauw = aanwezig, rood = afwezig. Gastplekken staan op de bank en kunnen per wedstrijd een naam krijgen.</p>
+        ${coachBar(c, gespeeld ? ['Wissel invoeren', 'Laatste wissel ongedaan'] : ['Opstelling wijzigen', 'Naam gastplek', 'Publiceren'])}`;
+    }
+  } else if (tab === 'verloop') {
+    const ev = [...w.wissels.map((s) => ({ min: s.min, t: 'w', s })), ...w.goals.map((g) => ({ min: g.min, t: 'g', g }))].sort((a, b) => a.min - b.min);
+    body = !gespeeld ? empty('Het verloop staat hier tijdens en na de wedstrijd.', 'clock')
+      : `<div class="list timeline-list">${[{ min: 0, t: 'k', label: 'Aftrap' }, ...ev.filter((e) => e.min <= 45), { min: 45, t: 'k', label: 'Rust' }, ...ev.filter((e) => e.min > 45), { min: 90, t: 'k', label: `Einde · ${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}` }]
+        .map((e) => (e.t === 'k' ? `<div class="row static mark"><span class="min num">${e.min}'</span><span class="grow"><b>${esc(e.label)}</b></span></div>`
+          : e.t === 'w' ? `<div class="row static"><span class="min num">${e.min}'</span>${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(nm(c, e.s.in))}</span><span class="muted small"><span class="out">▼</span> ${esc(nm(c, e.s.uit))}</span></span></div>`
+            : `<div class="row static"><span class="min num">${e.min}'</span>${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`)).join('')}</div>
+        <p class="muted small">Doelpunten en kaarten als markeringen op de tijdlijn van de opstelling komen later (besluit §16 punt 8).</p>`;
+  } else if (tab === 'stemming') {
+    if (!gespeeld) body = empty('Stemmen kan na de wedstrijd, 48 uur lang. Je mag ook op jezelf stemmen.', 'star');
+    else {
+      const votes = Object.entries(w.motm.stemmen).sort((a, b) => b[1] - a[1]);
+      const tot = votes.reduce((n, [, v]) => n + v, 0), top = votes[0]?.[1] ?? 1;
+      body = `<p class="muted small">Gesloten 48 uur na de wedstrijd · ${plural(tot, 'stem', 'stemmen')}</p>
+        <div class="list">${votes.map(([k, v]) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}${w.motm.winnaars.includes(k) ? ` ${badge('red', 'MotM')}` : ''}</span>
+          <progress class="bar${w.motm.winnaars.includes(k) ? ' red' : ''}" max="${top}" value="${v}"></progress></span><b class="num">${v}</b></div>`).join('')}</div>
+        <p class="muted small">Kandidaten: wie die wedstrijd speelde. Coaches stemmen mee, maar zijn niet kiesbaar. Bij gelijke stemmen zijn er meer winnaars.</p>`;
+    }
+  } else if (tab === 'aanwezig') {
+    const n = counts(c, w);
+    body = `${gespeeld ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w)}<p class="muted small m0">Wijzigen kan tot de aftrap.</p></div>`}
+      ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
+      ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, list]) => (list.length ? `${h2(t, ` <span class="muted">(${list.length})</span>`)}<div class="list">${list.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
+      ${gespeeld ? '' : coachBar(c, ['Herinner wie niet reageerde'])}`;
+  } else return null;
+  return page(c, { sec: 'wedstrijden', active: tab === 'opstelling' && w.id === S.nextMatch(c.D)?.id ? 'opstelling' : 'wedstrijden/programma', title: `${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${teamShort(w.tegenstander)}`, kicker: 'Wedstrijdkaart', back: 'wedstrijden/programma', band,
+    body: `${tabs(`wedstrijd/${w.id}`, tab, MATCH_TABS)}${body}` });
+}
+
+// ═════════ STATISTIEKEN ═════════
+function rankRows(c, ranked, extra = () => []) {
+  return ranked.filter(known(c)).map((r) => ({ hl: r.key === c.meKey, cells: [[rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [r.n, 'n b'], ...extra(r)] }));
+}
+const top3 = (c, ranked, unit) => (ranked.length ? `<ol class="top3">${ranked.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${r.n}</b><span class="muted small">${unit}</span></li>`).join('')}</ol>` : '<p class="muted m0">Nog niets ingevuld.</p>');
+
+function compactStand(c, rows = c.D.competitie.stand) {
+  return tbl([['#', 'n'], ['Team', 'wide'], ['G', 'n'], ['DS', 'n'], ['P', 'n']],
+    rows.map((t) => ({ hl: t.team === c.D.odc, cells: [[t.pos, 'n'], [esc(teamShort(t.team)), 'wide ell'], [t.g, 'n'], [t.dv - t.dt > 0 ? `+${t.dv - t.dt}` : t.dv - t.dt, 'n'], [t.p, 'n b']] })));
+}
+
+function hubStatistieken(c) {
+  const rec = S.record(c.D), me = S.playerStats(c.D, c.meKey);
+  const odc = c.D.competitie.stand.find((t) => t.team === c.D.odc);
+  const lastW = S.lastMatch(c.D);
+  const p = [
+    panel({ href: 'competitie', title: 'Competitiestand', wide: true, more: 'Volledige stand', body: `${compactStand(c)}<p class="muted small m0">ODC staat ${odc.pos}e met ${odc.p} punten · bijgewerkt ${esc(dShort(c.D.competitie.bijgewerkt))}</p>` }),
+    panel({ href: 'topscorers', title: 'Topscorers', red: true, more: 'Ranglijst', body: top3(c, S.ranking(S.goalCounts(c.D)), 'goals') }),
+    panel({ href: 'assists', title: 'Assists', more: 'Ranglijst', body: top3(c, S.ranking(S.assistCounts(c.D)), 'assists') }),
+    panel({ href: 'motm', title: 'Man of the Match', red: true, more: 'Ranglijst', body: `${top3(c, S.ranking(S.motmCounts(c.D)), '×')}
+      ${lastW ? `<p class="m0 small"><b>Laatste:</b> ${esc(lastW.motm.winnaars.map((k) => nm(c, k)).join(', '))} <span class="muted">(${esc(teamShort(lastW.tegenstander))})</span></p>` : ''}` }),
+    panel({ href: 'seizoen', title: 'Seizoen in cijfers', more: 'Seizoensoverzicht', body: `${kpis([[rec.g, 'Gespeeld'], [rec.w, 'Winst', 'blue'], [rec.gl, 'Gelijk'], [rec.v, 'Verlies', 'red']])}
+      <div class="between"><span class="small muted">Doelsaldo <b class="num">${rec.dv}-${rec.dt}</b></span>${formChips(rec.vorm.slice(-5))}</div>` }),
+    panel({ href: 'seizoen/jezelf', title: 'Jouw seizoen', more: 'Jouw cijfers', body: kpis([[me.selecties, 'Wedstr.'], [me.goals, 'Goals', 'red'], [me.assists, 'Assists', 'blue'], [me.motm, 'MotM']]) }),
+  ];
+  return page(c, { sec: 'statistieken', active: 'statistieken', title: 'Statistieken', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+function pageCompetitie(c) {
+  const st = c.D.competitie.stand;
+  const table = tbl([['#', 'n'], ['Team', 'wide'], ['G', 'n'], ['W', 'n'], ['G', 'n'], ['V', 'n'], ['DV', 'n'], ['DT', 'n'], ['DS', 'n'], ['P', 'n']],
+    st.map((t) => ({ hl: t.team === c.D.odc, cells: [[t.pos, 'n'], [esc(teamShort(t.team)), 'wide ell'], [t.g, 'n'], [t.w, 'n'], [t.gl, 'n'], [t.v, 'n'], [t.dv, 'n'], [t.dt, 'n'], [t.dv - t.dt > 0 ? `+${t.dv - t.dt}` : t.dv - t.dt, 'n'], [t.p, 'n b']] })));
+  const opp = st.filter((t) => t.team !== c.D.odc).map((t) => {
+    const ws = S.played(c.D).filter((w) => w.tegenstander === t.team);
+    return { cells: [[esc(teamShort(t.team)), 'wide ell'], [ws.map((w) => `<span class="nowrap">${w.odcThuis ? 'T' : 'U'} <b class="num">${w.voor}-${w.tegen}</b> ${formChips([S.result(w)])}</span>`).join(' ') || '<span class="muted">nog niet</span>', '']] };
+  });
+  const body = `<p class="muted small">${esc(c.D.competitie.naam)} · bijgewerkt op ${esc(dLong(c.D.competitie.bijgewerkt))}</p>
+    ${table}
+    <p class="muted small">G gespeeld · W winst · G gelijk · V verlies · DV/DT doelpunten voor/tegen · DS doelsaldo · P punten</p>
+    <a class="btn ghost block" href="${esc(c.D.competitie.url)}" target="_blank" rel="noopener noreferrer">${icon('ext')}Officiële stand op Voetbal.nl</a>
+    ${h2('Onze resultaten per tegenstander')}${tbl([['Tegenstander', 'wide'], ['Uitslagen (ODC eerst)', '']], opp)}
+    <p class="muted small">De stand houden spelercoaches en coaches zelf bij; er is geen koppeling met Voetbal.nl.</p>
+    ${coachBar(c, ['Stand bijwerken'])}`;
+  return page(c, { sec: 'statistieken', active: 'competitie', title: 'Competitie', back: 'statistieken', body });
+}
+
+function pageRanking(c, kind) {
+  const f = c.ui[`rf_${kind}`] ?? 'alle';
+  const counts = kind === 'topscorers' ? S.goalCounts(c.D, f) : S.assistCounts(c.D, f);
+  const ranked = S.ranking(counts);
+  const sel = (k) => S.played(c.D).filter((w) => (f === 'alle' || S.where(w) === f) && w.selectie.includes(k)).length;
+  const gastN = S.played(c.D).filter((w) => f === 'alle' || S.where(w) === f).flatMap((w) => w.goals).filter((g) => S.isGast(kind === 'topscorers' ? g.door : g.assist)).length;
+  const label = kind === 'topscorers' ? 'Goals' : 'Assists';
+  const body = `${chips(`rf_${kind}`, f, [['alle', 'Alles'], ['thuis', 'Thuis'], ['uit', 'Uit']])}
+    ${ranked.length ? tbl([['#', 'n'], ['Speler', 'wide'], [label, 'n'], ['Wed.', 'n'], ['Gem.', 'n']],
+      rankRows(c, ranked, (r) => [[sel(r.key), 'n'], [(r.n / Math.max(1, sel(r.key))).toFixed(2).replace('.', ','), 'n muted']])) : empty('Nog niets ingevuld.')}
+    <p class="muted small">Wed. = keer in de wedstrijdselectie · Gem. = per wedstrijd. ${kind === 'topscorers' ? `Eigen doelpunten van de tegenstander (${S.ownGoals(c.D)})` : 'Assists'}${gastN ? ` en ${kind === 'topscorers' ? 'doelpunten' : 'assists'} van gastplekken (${gastN})` : ''} tellen niet mee.</p>`;
+  return page(c, { sec: 'statistieken', active: kind, title: kind === 'topscorers' ? 'Topscorers' : 'Assists', back: 'statistieken', body });
+}
+
+function pageMotm(c) {
+  const ranked = S.ranking(S.motmCounts(c.D));
+  const per = S.played(c.D).slice().reverse().map((w) => `<div class="row static"><span class="dateblk"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
+    <span class="grow"><span class="name">${esc(w.motm.winnaars.map((k) => nm(c, k)).join(', '))}</span><span class="muted small">${w.odcThuis ? 'thuis' : 'uit'} tegen ${esc(teamShort(w.tegenstander))} · ${plural(w.motm.stemmen[w.motm.winnaars[0]], 'stem', 'stemmen')}</span></span>
+    ${formChips([S.result(w)])}</div>`).join('');
+  const body = `${h2('Seizoensstand')}${ranked.length ? tbl([['#', 'n'], ['Speler', 'wide'], ['×', 'n']], rankRows(c, ranked)) : empty('Nog geen winnaars.', 'star')}
+    ${h2('Per wedstrijd')}<div class="list">${per}</div>
+    <p class="muted small">Na elke wedstrijd stemt het team 48 uur lang. Je mag op jezelf stemmen; coaches stemmen mee maar zijn niet kiesbaar. Gelijke stemmen = meer winnaars.</p>`;
+  return page(c, { sec: 'statistieken', active: 'motm', title: 'Man of the Match', back: 'statistieken', body });
+}
+
+// Cijfers van één speler: gebruikt door Seizoen › Jezelf en de spelerskaart.
+function playerBlock(c, key) {
+  const m = mem(c, key);
+  if (m?.role === 'coach') return empty('Coaches doen niet mee in de statistieken.', 'people');
+  const s = S.playerStats(c.D, key);
+  const recent = S.played(c.D).filter((w) => w.selectie.includes(key)).slice(-6).reverse();
+  return `${kpis([[s.selecties, 'Wedstr.'], [s.basis, 'Basis'], [s.invaller, 'Invaller'], [s.minuten, 'Minuten'],
+      [s.goals, 'Goals', 'red'], [s.assists, 'Assists', 'blue'], [s.motm, 'MotM', 'red'], [s.kratjes, 'Kratjes', 'blue']])}
+    ${h2('Aanwezigheid')}
+    <div class="card bars">
+      <div><span>Trainingen</span><progress class="bar" max="${s.training.totaal}" value="${s.training.ja}"></progress><b class="num">${s.training.ja}/${s.training.totaal}</b></div>
+      <div><span>Wedstrijden</span><progress class="bar" max="${s.wedstrijd.totaal}" value="${s.wedstrijd.ja}"></progress><b class="num">${s.wedstrijd.ja}/${s.wedstrijd.totaal}</b></div>
+    </div>
+    ${h2('Kantine')}
+    ${kpis([[s.boetes.aantal, 'Boetes'], [euro(s.boetes.totaal), 'Totaal', 'red'], [s.boetes.open ? euro(s.boetes.open) : 'Voldaan', 'Open', s.boetes.open ? 'red' : 'blue'], [s.rijden, 'Ritten']])}
+    ${h2('Laatste wedstrijden')}
+    ${recent.length ? tbl([['Datum', ''], ['Tegen', 'wide'], ['Rol', ''], ['Min', 'n'], ['G', 'n'], ['A', 'n']], recent.map((w) => ({ cells: [
+      [esc(dShort(w.datum)), 'nowrap'], [`${esc(teamShort(w.tegenstander))} ${formChips([S.result(w)])}`, 'wide ell'],
+      [Object.values(w.basis).includes(key) ? 'Basis' : S.minutes(w, key) ? 'Invaller' : 'Bank', ''], [S.minutes(w, key), 'n'],
+      [w.goals.filter((g) => g.door === key).length || '–', 'n'], [w.goals.filter((g) => g.assist === key).length || '–', 'n']] }))) : empty('Nog geen wedstrijden gespeeld.', 'ball')}`;
+}
+
+function pageSeizoen(c, tab = '') {
+  const rec = S.record(c.D);
+  let body;
+  if (tab === '') {
+    const t = S.record(c.D, 'thuis'), u = S.record(c.D, 'uit'), r = S.records(c.D);
+    const row = (l, x) => ({ cells: [[l, 'wide'], [x.g, 'n'], [x.w, 'n'], [x.gl, 'n'], [x.v, 'n'], [`${x.dv}-${x.dt}`, 'n'], [x.p, 'n b']] });
+    body = `${kpis([[rec.g, 'Gespeeld'], [rec.w, 'Winst', 'blue'], [rec.gl, 'Gelijk'], [rec.v, 'Verlies', 'red'], [rec.dv, 'Voor', 'blue'], [rec.dt, 'Tegen', 'red'], [rec.ds > 0 ? `+${rec.ds}` : rec.ds, 'Saldo'], [rec.p, 'Punten']])}
+      ${h2('Vorm (hele seizoen)')}<div class="card">${formChips(rec.vorm)}</div>
+      ${h2('Thuis en uit')}${tbl([['', 'wide'], ['G', 'n'], ['W', 'n'], ['G', 'n'], ['V', 'n'], ['Dlp', 'n'], ['P', 'n']], [row('Thuis', t), row('Uit', u), { hl: true, ...row('Totaal', rec) }])}
+      ${h2('Records')}<div class="list">
+        ${r.bigWin ? `<div class="row static">${icon('star')}<span class="grow"><span class="name">Grootste overwinning</span><span class="muted small">${r.bigWin.voor}-${r.bigWin.tegen} tegen ${esc(teamShort(r.bigWin.tegenstander))} · ${esc(dShort(r.bigWin.datum))}</span></span></div>` : ''}
+        <div class="row static">${icon('chartbar')}<span class="grow"><span class="name">Langste reeks zonder verlies</span><span class="muted small">${plural(r.unbeaten, 'wedstrijd', 'wedstrijden')}, tot ${esc(dShort(r.unbeatenEnd.datum))}</span></span></div>
+        <div class="row static">${icon('ball')}<span class="grow"><span class="name">Meeste doelpunten in één wedstrijd</span><span class="muted small">${r.mostGoals.voor} tegen ${esc(teamShort(r.mostGoals.tegenstander))} · ${esc(dShort(r.mostGoals.datum))}</span></span></div>
+      </div>
+      <p class="muted small">Alles wordt berekend uit de ingevoerde wedstrijden. Oude seizoenen staan in de Excel van "Nieuw seizoen".</p>`;
+  } else if (tab === 'spelers') {
+    const sort = c.ui.sq ?? 'selecties';
+    const rows = players(c).map((m) => ({ m, s: S.playerStats(c.D, m.username) })).sort((a, b) => b.s[sort] - a.s[sort] || fullName(a.m).localeCompare(fullName(b.m), 'nl'));
+    body = `${chips('sq', sort, [['selecties', 'Wedstrijden'], ['minuten', 'Minuten'], ['goals', 'Goals'], ['assists', 'Assists'], ['motm', 'MotM']])}
+      ${tbl([['Speler', 'wide'], ['Wed', 'n'], ['Min', 'n'], ['G', 'n'], ['A', 'n'], ['MotM', 'n']], rows.map(({ m, s }) => ({ hl: m.username === c.meKey, cells: [
+        [`<span class="who">${c.avatar(m, 'sm')}<span class="ell">${esc(shortName(m, c.members))}</span></span>`, 'wide'], [s.selecties, `n${sort === 'selecties' ? ' b' : ''}`], [s.minuten, `n${sort === 'minuten' ? ' b' : ''}`],
+        [s.goals, `n${sort === 'goals' ? ' b' : ''}`], [s.assists, `n${sort === 'assists' ? ' b' : ''}`], [s.motm, `n${sort === 'motm' ? ' b' : ''}`]] })))}
+      <p class="muted small">Tik op een kolomknop om te sorteren. Voorstel: dit tabblad staat niet in het concept, het is een idee in FM-stijl.</p>`;
+  } else if (tab === 'jezelf') {
+    body = `<div class="card me-head">${c.avatar(c.me)}<div><b>${esc(fullName(c.me))}</b><div class="muted small">Jouw seizoen</div></div></div>${playerBlock(c, c.meKey)}`;
+  } else return null;
+  return page(c, { sec: 'statistieken', active: 'seizoen', title: 'Seizoensoverzicht', back: 'statistieken',
+    body: `${tabs('seizoen', tab, [['', 'Team'], ['spelers', 'Spelers'], ['jezelf', 'Jezelf']])}${body}` });
+}
+
+// ═════════ AGENDA ═════════
+const findAct = (c, id) => S.agenda(c.D).find((a) => a.id === id);
+const upcoming = (c) => S.agenda(c.D).filter((a) => a.datum >= c.D.vandaag);
+const actHref = (a) => (a.soort === 'wedstrijd' ? `wedstrijd/${a.id}/aanwezig` : `activiteit/${a.id}`);
+const SOORT = { wedstrijd: 'Wedstrijd', training: 'Training', overig: 'Overig' };
+
+function actRow(c, a, tag = 'div') {
+  const n = counts(c, a);
+  return `<${tag} class="row${tag === 'div' ? ' static' : ''}"${tag === 'a' ? ` href="#/${actHref(a)}"` : ''}>
+    <span class="dateblk${a.soort === 'wedstrijd' ? ' next' : ''}"><b>${dDay(a.datum)}</b><span>${esc(dMon(a.datum))}</span></span>
+    <span class="grow"><span class="name">${esc(a.titel)}</span><span class="muted small">${[a.titel === SOORT[a.soort] ? '' : SOORT[a.soort], a.tijd, a.locatie ?? 'locatie volgt'].filter(Boolean).map(esc).join(' · ')}</span>
+      ${tag === 'a' ? `<span class="small">${countLine(n)}</span>` : ''}</span>
+    ${statusBadge(myReaction(c, a))}</${tag}>`;
+}
+
+function hubAgenda(c) {
+  const next = upcoming(c);
+  const tr = next.find((a) => a.soort === 'training');
+  const me = S.playerStats(c.D, c.meKey);
+  const nextRide = c.D.wedstrijden.find((w) => w.status !== 'gespeeld' && w.rijders.length);
+  const open = next.filter((a) => !myReaction(c, a)).length;
+  const p = [];
+  if (tr) {
+    const n = counts(c, tr);
+    p.push(panel({ href: `activiteit/${tr.id}`, title: 'Volgende training', wide: true, more: 'Aanwezigheid', body: `
+      <div class="between"><div><b class="big">${esc(dLong(tr.datum))}</b><div class="muted small">${icon('pin')}${esc(tr.locatie)}</div></div>${statusBadge(myReaction(c, tr))}</div>
+      <progress class="bar" max="${n.totaal}" value="${n.ja.length}"></progress><p class="m0 small">${countLine(n)}</p>` }));
+  }
+  p.push(panel({ href: 'agenda/lijst', title: 'Komende activiteiten', more: 'Hele agenda', body: `
+    ${open ? `<p class="m0 small"><b class="red">${plural(open, 'activiteit', 'activiteiten')}</b> zonder jouw reactie</p>` : '<p class="m0 small">Je hebt overal gereageerd.</p>'}
+    <div class="list flat">${next.slice(0, 4).map((a) => actRow(c, a)).join('')}</div>` }));
+  p.push(panel({ href: 'agenda/lijst', title: 'Jouw aanwezigheid', more: 'Agenda', body: `
+    <div class="bars"><div><span>Trainingen</span><progress class="bar" max="${me.training.totaal}" value="${me.training.ja}"></progress><b class="num">${pct(me.training.ja, me.training.totaal)}%</b></div>
+    <div><span>Wedstrijden</span><progress class="bar" max="${me.wedstrijd.totaal}" value="${me.wedstrijd.ja}"></progress><b class="num">${pct(me.wedstrijd.ja, me.wedstrijd.totaal)}%</b></div></div>` }));
+  if (nextRide) {
+    const mine = nextRide.rijders.includes(c.meKey);
+    p.push(panel({ href: 'rijschema', title: 'Rijschema', red: mine, more: 'Hele schema', body: `
+      <p class="m0"><b>${esc(dShort(nextRide.datum))}</b> naar ${esc(teamShort(nextRide.tegenstander))} <span class="muted">(${esc(nextRide.locatie.plaats.replace(POSTCODE, ''))})</span></p>
+      <div class="chips-static">${nextRide.rijders.map((k) => `<span class="badge ${k === c.meKey ? 'red' : 'blue'}">${esc(sn(c, k))}${k === c.meKey ? ' (jij)' : ''}</span>`).join('')}</div>
+      ${mine ? '<p class="m0 small"><b>Jij rijdt deze keer.</b></p>' : ''}` }));
+  }
+  return page(c, { sec: 'agenda', active: 'agenda', title: 'Agenda', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+function listAgenda(c) {
+  const f = c.ui.ag ?? 'alle', when = c.ui.agw ?? 'komend';
+  let list = S.agenda(c.D).filter((a) => (f === 'alle' || a.soort === f) && (when === 'komend' ? a.datum >= c.D.vandaag : a.datum < c.D.vandaag));
+  if (when === 'geweest') list = list.reverse();
+  const groups = new Map();
+  for (const a of list) { const k = a.datum.slice(0, 7); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+  const body = `${chips('ag', f, [['alle', 'Alles'], ['wedstrijd', 'Wedstrijden'], ['training', 'Training'], ['overig', 'Overig']])}
+    ${chips('agw', when, [['komend', 'Komend'], ['geweest', 'Geweest']])}
+    ${list.length ? [...groups].map(([k, l]) => `${h2(dMonth(`${k}-01`))}<div class="list">${l.map((a) => actRow(c, a, 'a')).join('')}</div>`).join('') : empty('Geen activiteiten met dit filter.', 'calendar')}
+    <p class="muted small">Trainingen zijn elke donderdag op Sportpark Molenwijk. Je geeft per activiteit Aanwezig of Afwezig door, tot het begin.</p>
+    ${coachBar(c, ['Activiteit toevoegen', 'Training herhalen (elke week)'])}`;
+  return page(c, { sec: 'agenda', active: 'agenda/lijst', title: 'Agenda en aanwezigheid', back: 'agenda', body });
+}
+
+function pageActiviteit(c, id) {
+  const a = findAct(c, id);
+  if (!a || a.soort === 'wedstrijd') return null;
+  const n = counts(c, a), future = a.datum >= c.D.vandaag;
+  const band = `<p class="band-sub">${esc(dLong(a.datum))}${a.tijd ? ` · ${esc(a.tijd)}` : ''} · ${esc(a.locatie ?? 'locatie volgt')}</p>`;
+  const body = `
+    ${future ? `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, a)}<p class="muted small m0">Wijzigen kan tot het begin. Er is geen veld voor een reden.</p></div>`
+      : `<div class="card between"><span>Jij was</span>${statusBadge(myReaction(c, a))}</div>`}
+    ${kpis([[n.ja.length, 'Aanwezig', 'blue'], [n.nee.length, 'Afwezig', 'red'], [n.geen.length, 'Geen reactie']], 3)}
+    <progress class="bar" max="${n.totaal}" value="${n.ja.length}"></progress>
+    ${[['Aanwezig', n.ja], ['Afwezig', n.nee], ['Geen reactie', n.geen]].map(([t, l]) => (l.length ? `${h2(t, ` <span class="muted">(${l.length})</span>`)}<div class="list">${l.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span></div>`).join('')}</div>` : '')).join('')}
+    ${coachBar(c, future ? ['Herinner wie niet reageerde', 'Wijzigen', 'Afgelasten'] : ['Aanwezigheid corrigeren'])}`;
+  return page(c, { sec: 'agenda', active: 'agenda/lijst', title: a.titel, kicker: SOORT[a.soort], back: 'agenda/lijst', band, body });
+}
+
+function pageRijschema(c) {
+  const away = c.D.wedstrijden.filter((w) => !w.odcThuis);
+  const row = (w) => `<div class="row static${w.rijders.includes(c.meKey) ? ' mine' : ''}"><span class="dateblk${w.status === 'gespeeld' ? '' : ' next'}"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
+    <span class="grow"><span class="name">${esc(teamShort(w.tegenstander))}</span><span class="muted small">${esc(w.locatie.plaats.replace(POSTCODE, ''))} · ${w.rijders.map((k) => esc(sn(c, k))).join(', ') || 'nog niemand'}</span></span>
+    ${w.rijders.includes(c.meKey) ? badge('red', 'Jij rijdt') : ''}</div>`;
+  const komend = away.filter((w) => w.status !== 'gespeeld'), geweest = away.filter((w) => w.status === 'gespeeld').reverse();
+  const ranked = [...S.rideCounts(c.D)].map(([key, n]) => ({ key, n })).filter(known(c)).sort((a, b) => b.n - a.n || nm(c, a.key).localeCompare(nm(c, b.key), 'nl'));
+  const body = `${h2('Komend')}${komend.length ? `<div class="list">${komend.map(row).join('')}</div>` : empty('Geen uitwedstrijden meer gepland.', 'car')}
+    ${h2('Geweest')}<div class="list">${geweest.map(row).join('')}</div>
+    ${h2('Ritten per speler')}${tbl([['Speler', 'wide'], ['Ritten', 'n']], ranked.map((r) => ({ hl: r.key === c.meKey, cells: [[who(c, r.key), 'wide'], [r.n, 'n b']] })))}
+    <p class="muted small">Het rijschema wordt voor het seizoen aangeleverd. Ruilen regel je nu via WhatsApp; ruilen in de app komt later.</p>
+    ${coachBar(c, ['Rijders aanpassen'])}`;
+  return page(c, { sec: 'agenda', active: 'rijschema', title: 'Rijschema', back: 'agenda', body });
+}
+
+// ═════════ TEAM ═════════
+function transfersList(c) {
+  const ev = [];
+  for (const m of c.realMembers) {
+    if (m.role === 'gast' || m.is_hidden) continue;
+    ev.push({ d: m.created_at, m, t: 'in' });
+    if (m.archived_at) ev.push({ d: m.archived_at, m, t: 'uit' });
+  }
+  return ev.sort((a, b) => b.d.localeCompare(a.d));
+}
+function hubTeam(c) {
+  const sel = players(c), staf = c.members.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
+  const tr = transfersList(c).slice(0, 3);
+  const p = [
+    panel({ href: 'selectie', title: 'Selectie', wide: true, more: 'Alle spelers', body: `
+      ${kpis([[sel.length, 'Spelers'], [staf.length, 'Staf'], [c.members.filter((m) => m.role === 'gast').length, 'Gastplekken']], 3)}
+      <div class="avatars">${sel.slice(0, 10).map((m) => c.avatar(m, 'sm')).join('')}${sel.length > 10 ? `<span class="more-n">+${sel.length - 10}</span>` : ''}</div>` }),
+    panel({ href: 'selectie/staf', title: 'Staf', more: 'Staf', body: staf.length ? `<div class="list flat">${staf.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'coach' ? 'red' : 'blue', m.role === 'coach' ? 'Coach' : 'Spelercoach')}</div>`).join('')}</div>` : '<p class="muted m0">Nog geen staf.</p>' }),
+    panel({ href: 'transfers', title: 'Transfers', red: true, more: 'Alle transfers', body: tr.length ? `<div class="list flat">${tr.map((e) => `<div class="row static">${c.avatar(e.m, 'sm')}<span class="grow"><span class="name">${esc(fullName(e.m))}</span><span class="muted small">${e.t === 'in' ? 'nieuw in de selectie' : 'vertrokken'} · ${esc(dShort(e.d.slice(0, 10)))}</span></span></div>`).join('')}</div>` : '<p class="muted m0">Nog geen transfers.</p>' }),
+  ];
+  return page(c, { sec: 'team', active: 'team', title: 'Team', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+const ROLE = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
+function listSelectie(c, tab = '') {
+  const sort = c.ui.sel ?? 'naam';
+  let body;
+  if (tab === '') {
+    const rows = players(c).map((m) => ({ m, s: S.playerStats(c.D, m.username) }))
+      .sort((a, b) => (sort === 'naam' ? 0 : b.s[sort] - a.s[sort]) || fullName(a.m).localeCompare(fullName(b.m), 'nl'));
+    body = `${chips('sel', sort, [['naam', 'Naam'], ['selecties', 'Wedstrijden'], ['goals', 'Goals'], ['assists', 'Assists']])}
+      <div class="list">${rows.map(({ m, s }) => `<a class="row" href="#/speler/${esc(m.username)}">${c.avatar(m)}<span class="grow"><span class="name">${esc(fullName(m))}</span>
+        <span class="muted small num">${s.selecties} wed · ${s.goals} G · ${s.assists} A</span></span>${m.role === 'spelercoach' ? badge('blue', 'Spelercoach') : ''}${icon('chevron')}</a>`).join('')}</div>`;
+  } else if (tab === 'staf') {
+    const staf = c.members.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
+    body = staf.length ? `<div class="list">${staf.map((m) => `<a class="row" href="#/speler/${esc(m.username)}">${c.avatar(m)}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'coach' ? 'red' : 'blue', ROLE[m.role])}${icon('chevron')}</a>`).join('')}</div>`
+      : empty('Nog geen staf.', 'people');
+  } else if (tab === 'gasten') {
+    body = `<div class="list">${c.members.filter((m) => m.role === 'gast').map((m) => `<div class="row static">${c.avatar(m)}<span class="grow"><span class="name">${esc(m.first_name)}</span><span class="muted small">Naam per wedstrijd aan te passen</span></span></div>`).join('')}</div>
+      <p class="muted small">Gastplekken zijn voor eenmalige invallers. Ze staan op de wedstrijdkaart, maar niet in ranglijsten, boetepot, kratjes, aanwezigheid of Man of the Match.</p>`;
+  } else return null;
+  return page(c, { sec: 'team', active: 'selectie', title: 'Selectie en staf', back: 'team',
+    body: `${tabs('selectie', tab, [['', `Selectie (${players(c).length})`], ['staf', 'Staf'], ['gasten', 'Gasten']])}${body}` });
+}
+
+function pageSpeler(c, username) {
+  const m = c.members.find((x) => x.username === username);
+  if (!m) return null;
+  const band = `<div class="player-band">${c.avatar(m, 'lg')}<div><b>${esc(fullName(m))}</b><span>${ROLE[m.role]}${m.nickname ? ` · "${esc(m.nickname)}"` : ''}</span></div></div>`;
+  return page(c, { sec: 'team', active: 'selectie', title: 'Spelerskaart', kicker: 'Team', back: 'selectie', band, body: playerBlock(c, m.username) });
+}
+
+function pageTransfers(c) {
+  const ev = transfersList(c);
+  const groups = new Map();
+  for (const e of ev) { const k = e.d.slice(0, 10); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(e); }
+  const body = `${kpis([[ev.filter((e) => e.t === 'in').length, 'Nieuw', 'blue'], [ev.filter((e) => e.t === 'uit').length, 'Vertrokken', 'red']], 2)}
+    ${ev.length ? [...groups].map(([d, l]) => `${h2(dLong(d))}<div class="list">${l.map((e) => `<div class="row static">${c.avatar(e.m, 'sm')}<span class="grow"><span class="name">${esc(fullName(e.m))}</span><span class="muted small">${e.t === 'in' ? 'Nieuw in de selectie' : 'Vertrokken'}</span></span>${badge(e.t === 'in' ? 'blue' : 'red', e.t === 'in' ? 'In' : 'Uit')}</div>`).join('')}</div>`).join('') : empty('Nog geen transfers.', 'swap')}
+    <p class="muted small">Echte gegevens: de lijst vult zich vanzelf bij een nieuw account en bij archiveren.</p>
+    ${coachBar(c, ['Notitie toevoegen'])}`;
+  return page(c, { sec: 'team', active: 'transfers', title: 'Transfers', back: 'team', body });
+}
+
+// ═════════ KANTINE ═════════
+function hubKantine(c) {
+  const pot = S.finePot(c.D);
+  const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
+  const last = c.D.boetes.slice(-3).reverse();
+  const naam = (b) => c.D.boetelijst.find((x) => x.id === b.boete)?.naam ?? '';
+  const p = [
+    panel({ href: 'boetepot', title: 'Boetepot', red: true, wide: true, more: 'Stand', body: `
+      ${kpis([[euro(pot.uitgedeeld), 'Uitgedeeld'], [euro(pot.betaald), 'In de pot', 'blue'], [euro(pot.open), 'Openstaand', 'red']], 3)}
+      <ol class="top3">${pot.rows.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${euro(r.totaal)}</b></li>`).join('')}</ol>` }),
+    panel({ href: 'kratjes', title: 'Kratjes', more: 'Volgorde', body: order.length ? `
+      <p class="m0 small muted">Aan de beurt</p><div class="who big">${av(c, order[0].key, '')}<b class="ell">${esc(nm(c, order[0].key))}</b></div>
+      <p class="m0 small">Daarna: ${order.slice(1, 3).map((o) => esc(sn(c, o.key))).join(', ')}</p>` : '<p class="muted m0">Nog niemand.</p>' }),
+    panel({ href: 'boetepot/logboek', title: 'Laatste boetes', red: true, more: 'Logboek', body: `<div class="list flat">${last.map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(sn(c, b.speler))}</span><span class="muted small">${esc(naam(b))} · ${esc(dShort(b.datum))}</span></span><b class="num">${euro(pot.amount(b))}</b></div>`).join('')}</div>` }),
+  ];
+  return page(c, { sec: 'kantine', active: 'kantine', title: 'Kantine', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+function pageBoetepot(c, tab = '') {
+  let body;
+  if (tab === '') {
+    const months = [...new Set(c.D.boetes.map((b) => b.datum.slice(0, 7)))];
+    const per = c.ui.bp ?? 'alle';
+    const pot = S.finePot(c.D, per === 'alle' ? null : per);
+    body = `${chips('bp', per, [['alle', 'Hele seizoen'], ...months.map((m) => [m, dMonth(`${m}-01`).replace(/ \d+$/, '')])])}
+      ${kpis([[euro(pot.uitgedeeld), 'Uitgedeeld'], [euro(pot.betaald), 'In de pot', 'blue'], [euro(pot.open), 'Openstaand', 'red']], 3)}
+      ${pot.rows.length ? tbl([['#', 'n'], ['Speler', 'wide'], ['Totaal', 'n'], ['Status', 'n']], pot.rows.filter(known(c)).map((r) => ({ hl: r.key === c.meKey, cells: [
+        [rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [euro2(r.totaal), 'n b'], [r.open ? `<span class="red b">${euro2(r.open)} open</span>` : '<span class="blue b">Voldaan</span>', 'n']] }))) : empty('Geen boetes in deze periode.', 'euro')}
+      <p class="muted small">De app verwerkt geen betalingen. "Betaald" wordt geregistreerd door een spelercoach of coach.</p>
+      ${coachBar(c, ['Boete uitdelen', 'Betaald markeren', 'Boete intrekken'])}`;
+  } else if (tab === 'lijst') {
+    body = `${tbl([['Boete', 'wide'], ['Bedrag', 'n']], c.D.boetelijst.map((b) => ({ cells: [[esc(b.naam), 'wide'], [euro2(b.bedrag), 'n b']] })))}
+      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet.</p>
+      ${coachBar(c, ['Bedrag aanpassen', 'Boete toevoegen'])}`;
+  } else if (tab === 'logboek') {
+    const pot = S.finePot(c.D);
+    const list = c.D.boetes.slice().reverse();
+    body = `<div class="list">${list.filter((b) => c.byKey.has(b.speler)).map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(nm(c, b.speler))}</span>
+      <span class="muted small">${esc(c.D.boetelijst.find((x) => x.id === b.boete)?.naam)} · ${esc(dShort(b.datum))} · door ${esc(sn(c, b.door))}</span></span>
+      <span class="right"><b class="num">${euro2(pot.amount(b))}</b>${b.betaald ? badge('blue', 'Betaald') : badge('red', 'Open')}</span></div>`).join('')}</div>
+      <p class="muted small">Elke boete blijft in het logboek staan, ook als hij wordt ingetrokken.</p>`;
+  } else return null;
+  return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'kantine', body: `${tabs('boetepot', tab, [['', 'Stand'], ['lijst', 'Boetelijst'], ['logboek', 'Logboek']])}${body}` });
+}
+
+function pageKratjes(c) {
+  const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
+  const first = order[0];
+  const body = `${first ? `<div class="card hero">${av(c, first.key, 'lg')}<div><span class="kicker-dark">Aan de beurt</span><b>${esc(nm(c, first.key))}</b>
+      <span class="muted small">${plural(first.n, 'kratje', 'kratjes')} gehaald · ${first.laatst ? `laatst ${esc(dShort(first.laatst))}` : 'nog nooit'}</span></div></div>` : ''}
+    ${h2('Volgorde')}${tbl([['#', 'n'], ['Speler', 'wide'], ['Kratjes', 'n'], ['Laatst', 'n']], order.filter(known(c)).map((o, i) => ({ hl: o.key === c.meKey, cells: [[i + 1, 'n'], [who(c, o.key), 'wide'], [o.n, 'n b'], [o.laatst ? esc(dShort(o.laatst)) : '–', 'n nowrap']] })))}
+    ${h2('Logboek')}<div class="list">${c.D.kratjes.slice().reverse().filter((k) => c.byKey.has(k.speler)).map((k) => `<div class="row static">${icon('beer')}<span class="grow"><span class="name">${esc(nm(c, k.speler))}</span><span class="muted small">${esc(dShort(k.datum))} · geregistreerd door ${esc(sn(c, k.door))}</span></span><b class="num">+1</b></div>`).join('')}</div>
+    <p class="muted small">Wie het minst heeft gehaald is aan de beurt; bij gelijk aantal wie het langst geleden haalde, daarna op naam. Coaches en gastplekken doen niet mee.</p>
+    ${coachBar(c, ['Kratje registreren (+1)', 'Corrigeren (−1)'])}`;
+  return page(c, { sec: 'kantine', active: 'kratjes', title: 'Kratjes', back: 'kantine', body });
+}
+
+// ═════════ NIEUWS ═════════
+const pinned = (c) => c.D.berichten.find((b) => b.vast) ?? null;
+const openPolls = (c) => c.D.polls.filter((p) => p.sluit >= c.D.vandaag);
+function pollOption(c, p, o) {
+  if (typeof o === 'string') return esc(o);
+  const w = c.D.wedstrijden.find((x) => x.id === o.wedstrijd);
+  return `${esc(nm(c, o.speler))} <span class="muted small">${o.min}' tegen ${esc(teamShort(w?.tegenstander ?? ''))}</span>`;
+}
+function hubNieuws(c) {
+  const pin = pinned(c), rest = c.D.berichten.filter((b) => !b.vast).slice(0, 3), op = openPolls(c);
+  const p = [];
+  if (pin) p.push(panel({ href: 'berichten', title: 'Mededeling', red: true, wide: true, more: 'Lees', body: `<b>${esc(pin.titel)}</b><p class="m0 small">${esc(pin.tekst)}</p><p class="m0 small muted">${esc(dShort(pin.datum))} · ${esc(sn(c, pin.door))}</p>` }));
+  p.push(panel({ href: 'berichten', title: 'Laatste berichten', more: 'Alle berichten', body: `<div class="list flat">${rest.map((b) => `<div class="row static">${icon('news')}<span class="grow"><span class="name">${esc(b.titel)}</span><span class="muted small">${esc(dShort(b.datum))}</span></span></div>`).join('')}</div>` }));
+  p.push(panel({ href: 'polls', title: 'Polls', more: 'Alle polls', body: op.length ? op.map((x) => `<b>${esc(x.vraag)}</b><p class="m0 small muted">sluit ${esc(dShort(x.sluit))} · ${x.stemmen[c.meKey] !== undefined ? 'jij hebt gestemd' : '<span class="red b">jij hebt nog niet gestemd</span>'}</p>`).join('') : '<p class="muted m0">Geen open polls.</p>' }));
+  return page(c, { sec: 'nieuws', active: 'nieuws', title: 'Nieuws', body: `<div class="panels">${p.join('')}</div>` });
+}
+
+function pageBerichten(c) {
+  const list = [...c.D.berichten].sort((a, b) => (b.vast - a.vast) || b.datum.localeCompare(a.datum));
+  const body = `${list.map((b) => `<article class="card post${b.vast ? ' pinned' : ''}">${b.vast ? badge('red', 'Mededeling') : ''}<h2>${esc(b.titel)}</h2>
+      <p>${esc(b.tekst)}</p><p class="muted small m0">${esc(dLong(b.datum))} · ${esc(nm(c, b.door))}</p></article>`).join('')}
+    <p class="muted small">Reageren gaat via WhatsApp. Een mededeling staat bovenaan de homepage tot hij wordt losgemaakt.</p>
+    ${coachBar(c, ['Bericht plaatsen', 'Mededeling vastzetten'])}`;
+  return page(c, { sec: 'nieuws', active: 'berichten', title: 'Berichten', back: 'nieuws', body });
+}
+
+function pagePolls(c) {
+  const card = (p) => {
+    const open = p.sluit >= c.D.vandaag, mine = p.stemmen[c.meKey];
+    const tally = p.opties.map((_, i) => Object.values(p.stemmen).filter((v) => v === i).length);
+    const tot = tally.reduce((a, b) => a + b, 0), max = Math.max(1, ...tally);
+    const showResult = !open || mine !== undefined;
+    return `<article class="card poll"><div class="between"><h2>${esc(p.vraag)}</h2>${open ? badge('blue', 'Open') : badge('grey', 'Gesloten')}</div>
+      <p class="muted small m0">${open ? `Sluit ${esc(dShort(p.sluit))}` : `Gesloten ${esc(dShort(p.sluit))}`} · ${p.anoniem ? 'anoniem' : 'stemmen zichtbaar'} · ${plural(tot, 'stem', 'stemmen')}</p>
+      <div class="opts">${p.opties.map((o, i) => (showResult
+        ? `<div class="opt${mine === i ? ' mine' : ''}"><span class="grow">${pollOption(c, p, o)}${mine === i ? ` ${badge('blue', 'Jouw stem')}` : ''}</span><b class="num">${tally[i]}</b>
+            <progress class="bar${tally[i] === max ? '' : ' grey'}" max="${max}" value="${tally[i]}"></progress>
+            ${!p.anoniem ? `<span class="muted small voters">${Object.entries(p.stemmen).filter(([, v]) => v === i).map(([k]) => esc(sn(c, k))).join(', ')}</span>` : ''}</div>`
+        : `<button class="btn ghost block" data-action="poll-vote" data-id="${p.id}" data-i="${i}">${pollOption(c, p, o)}</button>`)).join('')}</div>
+      ${open && mine === undefined ? '<p class="muted small m0">De uitslag zie je na je stem of na het sluiten.</p>' : ''}</article>`;
+  };
+  const body = `${openPolls(c).map(card).join('') || empty('Geen open polls.', 'poll')}
+    ${h2('Gesloten')}${c.D.polls.filter((p) => p.sluit < c.D.vandaag).map(card).join('') || empty('Nog geen gesloten polls.', 'poll')}
+    ${coachBar(c, ['Poll maken'])}`;
+  return page(c, { sec: 'nieuws', active: 'polls', title: 'Polls', back: 'nieuws', body });
+}
+
+// ═════════ MELDINGEN ═════════
+export function notifications(c) {
+  const out = [];
+  const next = S.nextMatch(c.D);
+  const tr = upcoming(c).find((a) => a.soort === 'training' && !myReaction(c, a));
+  if (tr) out.push({ id: `aanw-${tr.id}`, ic: 'calendar', t: `Geef je aanwezigheid door voor de training van ${dShort(tr.datum)}`, href: 'agenda', d: c.D.vandaag });
+  if (next?.rijders.includes(c.meKey)) out.push({ id: `rit-${next.id}`, ic: 'car', t: `Je bent aan de beurt om te rijden: ${dShort(next.datum)} naar ${teamShort(next.tegenstander)}`, href: 'agenda', d: c.D.vandaag });
+  if (next?.gepubliceerd) out.push({ id: `ops-${next.id}`, ic: 'field', t: `De opstelling tegen ${teamShort(next.tegenstander)} is gepubliceerd`, href: 'wedstrijden', d: c.D.vandaag });
+  const pin = pinned(c);
+  if (pin) out.push({ id: `med-${pin.id}`, ic: 'news', t: `Nieuwe mededeling: ${pin.titel}`, href: 'nieuws', d: pin.datum });
+  const fine = c.D.boetes.filter((b) => b.speler === c.meKey).at(-1);
+  if (fine) out.push({ id: `boete-${fine.id}`, ic: 'euro', t: `Je hebt een boete gekregen: ${c.D.boetelijst.find((x) => x.id === fine.boete)?.naam}`, href: 'kantine', d: fine.datum });
+  if (c.isAdmin) {
+    const week = new Date(Date.now() - 7 * 864e5).toISOString();
+    const nieuw = c.realMembers.filter((m) => m.role !== 'gast' && !m.is_hidden && m.created_at >= week && m.id !== c.me.id);
+    if (nieuw.length) out.push({ id: `nieuw-${nieuw.length}`, ic: 'user', t: `${plural(nieuw.length, 'nieuwe aanmelding', 'nieuwe aanmeldingen')} deze week`, href: 'team', d: c.D.vandaag, admin: true });
+  }
+  return out.map((n) => ({ ...n, read: c.read.has(n.id) }));
+}
+function pageMeldingen(c) {
+  const list = notifications(c);
+  const body = `${list.length ? `<div class="list">${list.map((n) => `<a class="row${n.read ? '' : ' unread'}" href="#/${n.href}" data-action="note-read" data-id="${esc(n.id)}">${icon(n.ic)}
+      <span class="grow"><span class="name wrap">${esc(n.t)}</span><span class="muted small">${esc(dShort(n.d))}${n.admin ? ' · alleen voor admins' : ''}</span></span>${n.read ? '' : '<span class="dot" aria-label="nieuw"></span>'}</a>`).join('')}</div>
+    <button class="btn ghost block" data-action="notes-read">Alles gelezen</button>` : empty('Geen meldingen.', 'bell')}
+    <p class="muted small">Meldingen staan alleen in de app; er komen geen pushmeldingen (besluit §16).</p>`;
+  return page(c, { sec: null, title: 'Meldingen', kicker: 'ODC O23-3', back: 'meer', body });
+}
+
+// ═════════ PORTAAL (homepage) ═════════
+export const SLOTS = ['groot', 'hoog', 'hoog', 'klein', 'klein', 'klein', 'klein'];
+export const SLOT_LABEL = ['Groot vak', 'Hoog vak links', 'Hoog vak rechts', 'Klein vak 1', 'Klein vak 2', 'Klein vak 3', 'Klein vak 4'];
+export const DEFAULT_HOME = ['wedstrijd_volgende', 'competitie', 'topscorers', 'training', 'boetepot', 'kratjes', 'motm'];
+
+const mini = (label, value, sub = '') => ({ klein: true, label, value, sub });
+const listRows = (rows) => `<ol class="wl">${rows.join('')}</ol>`;
+const rankLi = (c, r, val) => `<li>${rk(r.rank)}<span class="grow ell">${esc(sn(c, r.key))}</span><b class="num">${val ?? r.n}</b></li>`;
+
+// Elk onderwerp: titel, hub, in welke vakken het past, korte uitleg en de inhoud per vakgrootte.
+export const WIDGETS = {
+  wedstrijd_volgende: { title: 'Volgende wedstrijd', hub: 'wedstrijden', sizes: ['groot', 'klein'], desc: 'Tegenstander, datum, tijd, locatie en jouw aanwezigheid',
+    render: (c, size) => { const w = S.nextMatch(c.D); if (!w) return null;
+      if (size === 'klein') return mini('Volgende', esc(dShort(w.datum)), esc(teamShort(w.tegenstander)));
+      return `<div class="score"><span class="team${w.odcThuis ? ' odc' : ''}">${esc(teamShort(w.thuis))}</span><span class="vs">${esc(w.tijd ?? '–')}</span><span class="team${w.odcThuis ? '' : ' odc'}">${esc(teamShort(w.uit))}</span></div>
+        <p class="center m0 small"><b>${esc(dLong(w.datum))}</b></p><p class="center m0 small muted">${esc(w.locatie.naam)} · jij: ${statusBadge(myReaction(c, w))}</p>`; } },
+  wedstrijd_laatste: { title: 'Laatste wedstrijd', hub: 'wedstrijden', sizes: ['groot', 'klein'], desc: 'Uitslag, doelpuntenmakers en Man of the Match',
+    render: (c, size) => { const w = S.lastMatch(c.D); if (!w) return null;
+      const score = `${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}`;
+      if (size === 'klein') return mini(teamShort(w.tegenstander), `<span class="num">${score}</span>`, formChips([S.result(w)]));
+      return `<div class="score"><span class="team${w.odcThuis ? ' odc' : ''}">${esc(teamShort(w.thuis))}</span><span class="res num">${score}</span><span class="team${w.odcThuis ? '' : ' odc'}">${esc(teamShort(w.uit))}</span></div>
+        <p class="center m0 small">${esc(scorers(c, w))}</p>
+        <p class="center m0 small muted">MotM: ${esc(w.motm.winnaars.map((k) => sn(c, k)).join(', '))}</p>`; } },
+  uitslagen: { title: 'Uitslagen', hub: 'wedstrijden', sizes: ['hoog'], desc: 'De laatste uitslagen met winst, gelijk of verlies',
+    render: (c) => listRows(S.played(c.D).slice(-8).reverse().map((w) => `<li><span class="grow ell">${esc(teamShort(w.tegenstander))}</span><b class="num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</b>${formChips([S.result(w)])}</li>`)) },
+  vorm: { title: 'Vorm', hub: 'wedstrijden', sizes: ['klein'], desc: 'De laatste vijf uitslagen (W, G, V)',
+    render: (c) => mini('Vorm', `<span class="vorm">${S.record(c.D).vorm.slice(-5).map((x) => `<i class="${x}">${x}</i>`).join('')}</span>`) },
+  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot'], desc: 'Het veld met de opstelling van de volgende wedstrijd',
+    render: (c) => { const w = S.nextMatch(c.D); return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, { small: true })}` : null; } },
+  competitie: { title: 'Competitiestand', hub: 'statistieken', sizes: ['groot', 'hoog', 'klein'], desc: 'De stand; ODC gemarkeerd',
+    render: (c, size) => { const st = c.D.competitie.stand, odc = st.find((t) => t.team === c.D.odc);
+      if (size === 'klein') return mini('Stand', `${odc.pos}e`, `${odc.p} punten`);
+      if (size === 'groot') return compactStand(c);
+      return `${listRows(st.map((t) => `<li class="${t.team === c.D.odc ? 'hl' : ''}"><span class="pos num">${t.pos}</span><span class="grow ell">${esc(teamShort(t.team))}</span><b class="num">${t.p}</b></li>`))}<p class="m0 small muted">bijgewerkt ${esc(dShort(c.D.competitie.bijgewerkt))}</p>`; } },
+  topscorers: { title: 'Topscorers', hub: 'statistieken', red: true, sizes: ['hoog', 'klein'], desc: 'Top 8 doelpuntenmakers',
+    render: (c, size) => { const r = S.ranking(S.goalCounts(c.D)).filter(known(c)); if (!r.length) return null;
+      if (size === 'klein') return mini('Topscorer', esc(sn(c, r[0].key)), `${r[0].n} goals`);
+      return listRows(r.slice(0, 8).map((x) => rankLi(c, x))); } },
+  assists: { title: 'Assists', hub: 'statistieken', sizes: ['hoog', 'klein'], desc: 'Top 8 aangevers',
+    render: (c, size) => { const r = S.ranking(S.assistCounts(c.D)).filter(known(c)); if (!r.length) return null;
+      if (size === 'klein') return mini('Assists', esc(sn(c, r[0].key)), `${r[0].n} assists`);
+      return listRows(r.slice(0, 8).map((x) => rankLi(c, x))); } },
+  motm: { title: 'Man of the Match', hub: 'statistieken', red: true, sizes: ['hoog', 'klein'], desc: 'Laatste winnaar en de seizoensstand',
+    render: (c, size) => { const w = S.lastMatch(c.D); if (!w) return null;
+      if (size === 'klein') return mini('MotM', esc(sn(c, w.motm.winnaars[0])), w.motm.winnaars.length > 1 ? `+${w.motm.winnaars.length - 1} gedeeld` : esc(dShort(w.datum).replace(/^\S+\s/, '')));
+      return `<p class="m0 small"><b>Laatste:</b> ${esc(w.motm.winnaars.map((k) => sn(c, k)).join(', '))}</p>${listRows(S.ranking(S.motmCounts(c.D)).filter(known(c)).slice(0, 6).map((x) => rankLi(c, x, `${x.n}×`)))}`; } },
+  seizoen: { title: 'Seizoen', hub: 'statistieken', sizes: ['hoog', 'klein'], desc: 'Gespeeld, winst, gelijk, verlies en doelsaldo',
+    render: (c, size) => { const r = S.record(c.D);
+      if (size === 'klein') return mini('Seizoen', `<span class="num">${r.w}-${r.gl}-${r.v}</span>`, 'W-G-V');
+      return `${kpis([[r.g, 'Gespeeld'], [r.p, 'Punten'], [r.w, 'Winst', 'blue'], [r.v, 'Verlies', 'red']], 2)}<p class="m0 small center">Doelsaldo <b class="num">${r.dv}-${r.dt}</b></p>${formChips(r.vorm.slice(-5))}`; } },
+  jouw_seizoen: { title: 'Jouw seizoen', hub: 'statistieken', sizes: ['hoog'], desc: 'Jouw wedstrijden, goals, assists en MotM',
+    render: (c) => { const s = S.playerStats(c.D, c.meKey);
+      return `${kpis([[s.selecties, 'Wedstr.'], [s.minuten, 'Minuten'], [s.goals, 'Goals', 'red'], [s.assists, 'Assists', 'blue']], 2)}<p class="m0 small center">MotM <b>${s.motm}×</b> · trainingen <b>${pct(s.training.ja, s.training.totaal)}%</b></p>`; } },
+  aanwezigheid: { title: 'Aanwezigheid', hub: 'agenda', sizes: ['hoog', 'klein'], desc: 'Komende activiteiten met jouw reactie',
+    render: (c, size) => { const up = upcoming(c), open = up.filter((a) => !myReaction(c, a)).length;
+      if (size === 'klein') return mini('Nog reageren', `<span class="${open ? 'red' : 'blue'}">${open}</span>`, open === 1 ? 'activiteit' : 'activiteiten');
+      return listRows(up.slice(0, 6).map((a) => `<li><span class="grow"><span class="ell b">${esc(a.titel)}</span><span class="muted small">${esc(dShort(a.datum))}</span></span>${statusBadge(myReaction(c, a)).replace('Geen reactie', '?').replace('Aanwezig', '✓').replace('Afwezig', '✗')}</li>`)); } },
+  training: { title: 'Volgende training', hub: 'agenda', sizes: ['groot', 'klein'], desc: 'Datum, locatie en wie er komt',
+    render: (c, size) => { const t = upcoming(c).find((a) => a.soort === 'training'); if (!t) return null;
+      if (size === 'klein') return mini('Training', esc(dShort(t.datum).replace(/^\S+\s/, '')), esc(dLong(t.datum).split(' ')[0]));
+      const n = counts(c, t);
+      return `<div class="between"><div><b>${esc(dLong(t.datum))}</b><div class="muted small">${esc(t.locatie)}</div></div>${statusBadge(myReaction(c, t))}</div><p class="m0 small">${countLine(n)}</p>`; } },
+  rijschema: { title: 'Rijschema', hub: 'agenda', sizes: ['hoog', 'klein'], desc: 'Komende ritten; jouw rit gemarkeerd ("Mijn rit" in een klein vak)',
+    render: (c, size) => { const up = c.D.wedstrijden.filter((w) => !w.odcThuis && w.status !== 'gespeeld');
+      if (size === 'klein') { const mine = up.find((w) => w.rijders.includes(c.meKey)); return mini('Mijn rit', mine ? esc(dShort(mine.datum).replace(/^\S+\s/, '')) : '–', mine ? 'jij rijdt' : 'geen rit gepland'); }
+      return up.length ? listRows(up.map((w) => `<li class="${w.rijders.includes(c.meKey) ? 'hl' : ''}"><span class="grow"><span class="b ell">${esc(dShort(w.datum))} · ${esc(teamShort(w.tegenstander))}</span><span class="muted small">${w.rijders.map((k) => esc(sn(c, k))).join(', ')}</span></span></li>`)) : null; } },
+  selectie: { title: 'Selectie', hub: 'team', sizes: ['hoog', 'klein'], desc: 'Het aantal spelers en wie erin staan',
+    render: (c, size) => { const sel = players(c);
+      if (size === 'klein') return mini('Selectie', sel.length, 'spelers');
+      return `<p class="m0 small"><b>${sel.length}</b> spelers</p><div class="avatars">${sel.slice(0, 12).map((m) => c.avatar(m, 'sm')).join('')}</div>`; } },
+  transfers: { title: 'Transfers', hub: 'team', sizes: ['hoog'], desc: 'Wie er nieuw is of vertrok',
+    render: (c) => { const ev = transfersList(c).slice(0, 6); return ev.length ? listRows(ev.map((e) => `<li><span class="grow ell">${esc(shortName(e.m, c.members))}</span>${badge(e.t === 'in' ? 'blue' : 'red', e.t === 'in' ? 'In' : 'Uit')}</li>`)) : null; } },
+  boetepot: { title: 'Boetepot', hub: 'kantine', red: true, sizes: ['hoog', 'klein'], desc: 'Top 8 en het totaal openstaand',
+    render: (c, size) => { const pot = S.finePot(c.D);
+      if (size === 'klein') return mini('Boetepot', `<span class="red">${euro(pot.open)}</span>`, 'open');
+      return `<p class="m0 small">Open: <b class="red">${euro(pot.open)}</b></p>${listRows(pot.rows.filter(known(c)).slice(0, 7).map((r) => rankLi(c, r, euro(r.totaal))))}`; } },
+  kratjes: { title: 'Kratjes', hub: 'kantine', sizes: ['hoog', 'klein'], desc: 'Wie aan de beurt is en daarna',
+    render: (c, size) => { const o = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k)); if (!o.length) return null;
+      if (size === 'klein') return mini('Kratje', esc(sn(c, o[0].key)), 'aan de beurt');
+      return listRows(o.slice(0, 8).map((x, i) => `<li class="${i === 0 ? 'hl' : ''}"><span class="pos num">${i + 1}</span><span class="grow ell">${esc(sn(c, x.key))}</span><b class="num">${x.n}</b></li>`)); } },
+  nieuws: { title: 'Teamnieuws', hub: 'nieuws', sizes: ['groot', 'hoog'], desc: 'Het laatste bericht (groot) of de laatste berichten (hoog)',
+    render: (c, size) => { const list = c.D.berichten.filter((b) => !b.vast); if (!list.length) return null;
+      if (size === 'groot') return `<b>${esc(list[0].titel)}</b><p class="m0 small">${esc(list[0].tekst)}</p><p class="m0 small muted">${esc(dShort(list[0].datum))}</p>`;
+      return listRows(c.D.berichten.slice(0, 5).map((b) => `<li><span class="grow"><span class="b ell">${esc(b.titel)}</span><span class="muted small">${esc(dShort(b.datum))}</span></span></li>`)); } },
+  polls: { title: 'Polls', hub: 'nieuws', sizes: ['hoog', 'klein'], desc: 'Open polls en of jij al stemde',
+    render: (c, size) => { const op = openPolls(c);
+      if (size === 'klein') return mini('Polls', op.length, op.length === 1 ? 'open poll' : 'open polls');
+      return op.length ? op.map((p) => `<b>${esc(p.vraag)}</b><p class="m0 small muted">sluit ${esc(dShort(p.sluit))}</p><p class="m0 small">${p.stemmen[c.meKey] !== undefined ? 'Jij hebt gestemd' : '<b class="red">Nog niet gestemd</b>'}</p>`).join('') : null; } },
+  coachtaken: { title: 'Coachtaken', hub: null, sizes: ['hoog'], editOnly: true, desc: 'Wat er nog moet gebeuren (alleen spelercoach en coach)',
+    render: (c) => { const next = S.nextMatch(c.D), tr = upcoming(c).find((a) => a.soort === 'training');
+      const items = [];
+      if (next) items.push(['wedstrijden', `${counts(c, next).geen.length} zonder reactie voor ${teamShort(next.tegenstander)}`]);
+      if (tr) items.push(['agenda', `${counts(c, tr).geen.length} zonder reactie voor de training`]);
+      if (next && !next.verzamelen) items.push(['wedstrijden', 'Verzameltijd invullen']);
+      const open = S.finePot(c.D).open; if (open) items.push(['kantine', `${euro(open)} aan boetes open`]);
+      // Geen eigen hub: elk punt linkt naar de hub waar het geregeld wordt.
+      return items.length ? listRows(items.map(([hub, t]) => `<li><a class="grow" href="#/${hub}">${esc(t)}</a>${icon('chevron')}</li>`)) : null; } },
+};
+const HUB_ORDER = ['wedstrijden', 'statistieken', 'agenda', 'team', 'kantine', 'nieuws'];
+
+// Geldige indeling: elk vak een onderwerp dat in dat vak past, geen onderwerp dubbel.
+export function resolveHome(c, saved) {
+  const ok = (k, size) => WIDGETS[k]?.sizes.includes(size) && (!WIDGETS[k].editOnly || c.canEdit);
+  const out = [];
+  SLOTS.forEach((size, i) => {
+    const want = saved?.[i];
+    if (want && ok(want, size) && !out.includes(want)) return out.push(want);
+    const fallback = [DEFAULT_HOME[i], ...Object.keys(WIDGETS)].find((k) => ok(k, size) && !out.includes(k) && !saved?.slice(i + 1).includes(k));
+    out.push(fallback);
+  });
+  return out;
+}
+
+function widget(c, key, i, editing) {
+  const w = WIDGETS[key], size = SLOTS[i];
+  const r = w.render(c, size);
+  const inner = r === null ? `<span class="w-empty">${size === 'klein' ? 'Nog leeg' : 'Nog niets ingevuld'}</span>`
+    : r?.klein ? `<span class="k-label">${esc(r.label)}</span><span class="k-value">${r.value}</span><span class="k-sub">${r.sub}</span>`
+      : r;
+  const head = size === 'klein' ? '' : `<span class="w-h">${esc(w.title)}</span>`;
+  const pick = editing ? `<button class="w-pick" data-action="widget-pick" data-slot="${i}" aria-label="Kies de inhoud van ${esc(SLOT_LABEL[i].toLowerCase())}">${icon('edit')}<span>Wijzig</span></button>` : '';
+  return `<div class="w w-${size}${w.red ? ' red' : ''}${editing ? ' editing' : ''}">
+    ${w.hub ? `<a class="w-link" href="#/${w.hub}"${editing ? ' tabindex="-1" aria-hidden="true"' : ''}>` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
+}
+
+export function portaal(c) {
+  const home = resolveHome(c, c.home);
+  const pin = pinned(c);
+  return `<h1 class="sr-only">Home</h1>
+    ${pin ? `<a class="pinned" href="#/nieuws">${icon('news')}<span class="grow"><b>${esc(pin.titel)}</b><span class="small">${esc(pin.tekst)}</span></span></a>` : ''}
+    <div class="portal">${home.map((k, i) => widget(c, k, i, c.editHome)).join('')}</div>
+    <div class="portal-foot">${c.editHome
+      ? '<button class="btn primary" data-action="home-edit">Klaar</button><button class="btn ghost" data-action="home-reset">Standaard herstellen</button>'
+      : `<button class="btn ghost sm" data-action="home-edit">${icon('grid')}Indeling aanpassen</button>`}
+      <span class="demo-tag dark">Voorbeelddata</span></div>`;
+}
+
+// Keuzelijst voor één vak, gegroepeerd per hub.
+export function chooser(c, slot) {
+  const size = SLOTS[slot], home = resolveHome(c, c.home);
+  const opts = Object.entries(WIDGETS).filter(([, w]) => w.sizes.includes(size) && (!w.editOnly || c.canEdit));
+  const groups = [...HUB_ORDER, null].map((h) => [h, opts.filter(([, w]) => w.hub === h)]).filter(([, l]) => l.length);
+  return `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>Kies inhoud</h2><div class="muted small">${esc(SLOT_LABEL[slot])}</div></div></div>
+    ${groups.map(([h, l]) => `<div><h3 class="list-title">${esc(h ? SECTIONS[h].title : 'Overig')}</h3><div class="list">${l.map(([k, w]) => {
+      const cur = home[slot] === k, elsewhere = !cur && home.includes(k);
+      return `<button class="row" data-action="widget-set" data-slot="${slot}" data-key="${k}"${elsewhere ? ' disabled' : ''} aria-pressed="${cur}">
+        <span class="grow"><span class="name">${esc(w.title)}</span><span class="muted small">${elsewhere ? 'staat al op je homepage' : esc(w.desc)}</span></span>${cur ? icon('check') : ''}</button>`;
+    }).join('')}</div></div>`).join('')}
+    <button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
+}
+
+// ═════════ MEER (alle secties, zoals het zijmenu van FM) ═════════
+export function meer(c, extra) {
+  const secs = Object.entries(SECTIONS).map(([k, s]) => `<a class="row secrow" href="#/${k}">${icon(s.icon)}<span class="grow"><b>${esc(s.title)}</b><span class="muted small">${esc(s.desc)}</span></span>${icon('chevron')}</a>`).join('');
+  return `<header class="sec"><div class="sec-row"><span class="sec-ic">${icon('menu')}</span><div class="grow"><span class="kicker">ODC O23-3</span><h1>Meer</h1></div></div></header>
+    <div class="pg">${h2('Secties')}<div class="list">${secs}
+      <div class="row static disabled">${icon('cards')}<span class="grow"><span class="name">Toepen</span><span class="muted small">Komt na de eerste versie</span></span></div></div>${extra}</div>`;
+}
+
+// ═════════ Router voor de secties ═════════
+export function sectionRoute(c, r) {
+  const [a, b, x] = r;
+  const one = (html) => (html ? { html, nav: SECTIONS[navSec(a)]?.nav ?? 'meer' } : null);
+  switch (a) {
+    case 'wedstrijden': return one(b === 'programma' ? listProgramma(c) : b ? null : hubWedstrijden(c));
+    case 'wedstrijd': return one(matchCard(c, b, x ?? ''));
+    case 'opstelling': { const n = S.nextMatch(c.D) ?? S.lastMatch(c.D); return n ? { redirect: `#/wedstrijd/${n.id}/opstelling` } : null; }
+    case 'statistieken': return one(hubStatistieken(c));
+    case 'competitie': return one(pageCompetitie(c));
+    case 'topscorers': case 'assists': return one(pageRanking(c, a));
+    case 'motm': return one(pageMotm(c));
+    case 'seizoen': return one(pageSeizoen(c, b ?? ''));
+    case 'agenda': return one(b === 'lijst' ? listAgenda(c) : b ? null : hubAgenda(c));
+    case 'activiteit': return one(pageActiviteit(c, b));
+    case 'rijschema': return one(pageRijschema(c));
+    case 'team': return one(hubTeam(c));
+    case 'selectie': return one(listSelectie(c, b ?? ''));
+    case 'speler': return one(pageSpeler(c, b));
+    case 'transfers': return one(pageTransfers(c));
+    case 'kantine': return one(hubKantine(c));
+    case 'boetepot': return one(pageBoetepot(c, b ?? ''));
+    case 'kratjes': return one(pageKratjes(c));
+    case 'nieuws': return one(hubNieuws(c));
+    case 'berichten': return one(pageBerichten(c));
+    case 'polls': return one(pagePolls(c));
+    case 'meldingen': return { html: pageMeldingen(c), nav: 'meer' };
+    default: return null;
+  }
+}
+const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', transfers: 'team', boetepot: 'kantine', kratjes: 'kantine', berichten: 'nieuws', polls: 'nieuws' };
+const navSec = (a) => NAV_OF[a] ?? a;
+
+// Alleen veld en bank opnieuw tekenen bij het schuiven over de tijdlijn (de schuif zelf blijft staan).
+export function lineupHtml(c, id, minute) {
+  const w = c.D.wedstrijden.find((x) => x.id === id);
+  return w ? lineupBlock(c, w, minute) : '';
+}

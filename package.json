@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/names.test.mjs && node tests/db.test.mjs",
+    "test": "node tests/names.test.mjs && node tests/stats.test.mjs && node tests/db.test.mjs",
     "serve": "npx --yes http-server app -p 8080 -c-1"
   },
   "devDependencies": {

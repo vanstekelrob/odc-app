@@ -1,16 +1,18 @@
-// ODC Team App — skelet: inloggen/aanmelden, navigatie, homepage-vakken, menu, lege detailpagina's,
-// selectie en staf, profiel en beheer (rollen, admin, teamcode, archiveren, logboek).
+// ODC Team App: inloggen/aanmelden, portaal (homepage), secties met hubs en eindpagina's (pages.js),
+// profiel en beheer (rollen, admin, teamcode, archiveren, logboek).
 // Alle rechten worden in de database afgedwongen; wat hier verborgen wordt is alleen presentatie.
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.119.0/+esm';
 import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
+import { esc, icon } from './html.js';
+import { DEMO } from './demo.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml } from './pages.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
   : null;
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
-const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const USERNAME = /^[a-z0-9._-]{3,20}$/;
 const MIN_PASSWORD = 8;
 const ROLE_LABEL = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
@@ -21,83 +23,24 @@ const state = {
   photoUrls: new Map(),     // photo_path → signed URL
   authView: 'login',        // login | signup
   pendingPhoto: null,       // foto gekozen bij aanmelden, upload na eerste login
-  teamTab: 'selectie', adminFilter: 'alle', adminQuery: '',
+  adminFilter: 'alle', adminQuery: '',
+  demo: structuredClone(DEMO), // voorbeelddata; reageren en stemmen veranderen alleen deze kopie (niet opgeslagen)
+  ui: {},                   // filters en tabbladen van de pagina's
+  home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
+  editHome: false,
+  read: new Set(),          // gelezen meldingen (alleen op dit apparaat)
   lastRoute: null,
   oauthError: null,         // foutmelding na terugkomst van Google
 };
 
-// ───────── Iconen (lijniconen, 24×24) ─────────
-const ICONS = {
-  home: '<path d="M3 11l9-7 9 7v9a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/>',
-  ball: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5l4 2.9-1.5 4.6h-5L8 10.4z"/>',
-  people: '<circle cx="9" cy="7" r="4"/><path d="M2 21v-1a5 5 0 0 1 5-5h4a5 5 0 0 1 5 5v1M16 3.1a4 4 0 0 1 0 7.8M22 21v-1a5 5 0 0 0-3.5-4.8"/>',
-  calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/>',
-  menu: '<path d="M4 6h16M4 12h16M4 18h16"/>',
-  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M3 15h18M9 4v16"/>',
-  field: '<rect x="2" y="5" width="20" height="14" rx="2"/><path d="M12 5v14"/><circle cx="12" cy="12" r="3"/>',
-  goal: '<path d="M3 19V6h18v13"/><path d="M3 10h18M3 14h18M8 6v13M12 6v13M16 6v13"/>',
-  assist: '<path d="M4 17c4 0 6-10 12-10M13 4l3 3-3 3"/><circle cx="19" cy="17" r="2"/>',
-  star: '<path d="M12 3l2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/>',
-  chart: '<path d="M4 20V10M10 20V4M16 20v-7M2 20h20"/>',
-  swap: '<path d="M7 7h13l-3-3M17 17H4l3 3"/>',
-  poll: '<path d="M4 20h16M7 16V9M12 16V5M17 16v-4"/>',
-  euro: '<path d="M17 6.5A7 7 0 1 0 17 17.5M4 10h9M4 14h9"/>',
-  crate: '<rect x="3" y="7" width="18" height="13" rx="1"/><path d="M3 12h18M8 7v13M16 7v13"/>',
-  car: '<path d="M4 17h16v-5l-2.5-5h-11L4 12z"/><circle cx="7.5" cy="17.5" r="1.5"/><circle cx="16.5" cy="17.5" r="1.5"/>',
-  cards: '<rect x="8" y="3" width="12" height="16" rx="2"/><path d="M5 6v13a2 2 0 0 0 2 2h9"/>',
-  news: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/>',
-  bell: '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10 21h4"/>',
-  logout: '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/>',
-  shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
-  key: '<circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.7 12.3L21 2M17 6l3 3"/>',
-  refresh: '<path d="M21 12a9 9 0 1 1-2.6-6.4L21 8M21 3v5h-5"/>',
-  log: '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-  back: '<path d="M15 18l-6-6 6-6"/>',
-  chevron: '<path d="M9 18l6-6-6-6"/>',
-};
-const icon = (n) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[n] ?? ''}</svg>`;
 
-// ───────── Functies en menu (concept §7.3) ─────────
-const FUNCS = {
-  wedstrijden: { title: 'Wedstrijden', icon: 'ball' },
-  competitie: { title: 'Competitie', icon: 'table' },
-  opstelling: { title: 'Opstelling', icon: 'field' },
-  doelpunten: { title: 'Doelpunten', icon: 'goal' },
-  assists: { title: 'Assists', icon: 'assist' },
-  motm: { title: 'Man of the Match', icon: 'star' },
-  team: { title: 'Selectie en staf', icon: 'people' },
-  seizoen: { title: 'Seizoensoverzicht', icon: 'chart' },
-  transfers: { title: 'Transfers', icon: 'swap' },
-  polls: { title: 'Polls', icon: 'poll' },
-  agenda: { title: 'Agenda en aanwezigheid', icon: 'calendar' },
-  boetepot: { title: 'Boetepot', icon: 'euro' },
-  kratjes: { title: 'Kratjes', icon: 'crate' },
-  rijschema: { title: 'Rijschema', icon: 'car' },
-  toepen: { title: 'Toepen', icon: 'cards' },
-  nieuws: { title: 'Nieuws', icon: 'news' },
-};
-const GROUPS = [
-  ['Wedstrijden', ['wedstrijden', 'competitie', 'opstelling', 'doelpunten', 'assists', 'motm']],
-  ['Team', ['team', 'seizoen', 'transfers', 'polls']],
-  ['Organisatie', ['agenda', 'boetepot', 'kratjes', 'rijschema', 'toepen', 'nieuws']],
-];
+// Onderbalk (concept 2026-12-07): Team, Kantine en Nieuws staan onder Meer en op de homepage.
 const NAV = [
   ['home', '#/', 'Home', 'home'],
   ['wedstrijden', '#/wedstrijden', 'Wedstrijden', 'ball'],
-  ['team', '#/team', 'Team', 'people'],
+  ['statistieken', '#/statistieken', 'Stats', 'chartbar'],
   ['agenda', '#/agenda', 'Agenda', 'calendar'],
   ['meer', '#/meer', 'Meer', 'menu'],
-];
-// Homepage: vaste vakken met de standaardinhoud (concept §8.4). Inhoud kiezen volgt later.
-const HOME = [
-  { size: 'groot', title: 'Volgende wedstrijd', to: 'wedstrijden' },
-  { size: 'hoog', title: 'Competitiestand', to: 'competitie' },
-  { size: 'hoog', title: 'Topscorers', to: 'doelpunten', red: true },
-  { size: 'klein', title: 'Volgende training', to: 'agenda' },
-  { size: 'klein', title: 'Boetepot', to: 'boetepot', red: true },
-  { size: 'klein', title: 'Kratjes', to: 'kratjes' },
-  { size: 'klein', title: 'Man of the Match', to: 'motm', red: true },
 ];
 
 // ───────── Hulpjes ─────────
@@ -202,16 +145,20 @@ async function start() {
     await busy(null, async () => { await uploadMyPhoto(f); await loadCore(); });
   }
   if (state.me.must_change_password) return renderForcePassword();
+  state.read = new Set(readStore());
   render();
   if (state.oauthError) { toast(state.oauthError, true); state.oauthError = null; }
 }
 
 async function loadCore() {
-  const [team, members] = await Promise.all([
+  const [team, members, prefs] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
+    // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
+    sb.from('member_prefs').select('home').maybeSingle().then(({ data, error }) => { if (error) console.warn(error); return data; }),
   ]);
   state.team = team;
+  state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
   state.me = members.find((m) => m.user_id === state.session.user.id && !m.archived_at) ?? null;
   await loadPhotos();
@@ -317,10 +264,12 @@ async function changePassword(form) {
 // ───────── App-shell en router ─────────
 const route = () => location.hash.replace(/^#\/?/, '').split('/').filter(Boolean);
 
-function shell(content, tab) {
+function shell(content, tab, c) {
+  const unread = notifications(c).filter((n) => !n.read).length;
   return `
     <header class="top">
       <a class="brand" href="#/"><img src="icons/wapen.png" alt="" width="34"><b>${esc(state.team?.name ?? 'ODC O23-3')}</b></a>
+      <a class="bell" href="#/meldingen" aria-label="Meldingen${unread ? `, ${unread} nieuw` : ''}">${icon('bell')}${unread ? `<span class="count num">${unread}</span>` : ''}</a>
       <a class="me" href="#/profiel" aria-label="Mijn profiel">${avatar(state.me, 'sm')}</a>
     </header>
     <main id="main">${content}</main>
@@ -328,91 +277,71 @@ function shell(content, tab) {
       ${NAV.map(([key, href, label, ic]) => `<a href="${href}"${key === tab ? ' aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('')}
     </nav>`;
 }
-const pageHead = (title, back = '#/meer') =>
-  `<div class="page-head">${back ? `<a class="back" href="${back}" aria-label="Terug">${icon('back')}</a>` : ''}<h1>${esc(title)}</h1></div>`;
+const pageHead = (title, kicker = 'Instellingen', back = '#/meer') =>
+  `<header class="sec solo"><div class="sec-row"><a class="back" href="${back}" aria-label="Terug">${icon('back')}</a>
+    <div class="grow"><span class="kicker">${esc(kicker)}</span><h1>${esc(title)}</h1></div></div></header>`;
+
+// Alles wat pages.js nodig heeft. Verborgen en gearchiveerde accounts doen niet mee; gastplekken heten 'gast:1'..'gast:3'.
+function ctx() {
+  const members = state.members.filter((m) => !m.archived_at && !m.is_hidden);
+  const byKey = new Map(members.filter((m) => m.username).map((m) => [m.username, m]));
+  for (const g of members) { const n = g.role === 'gast' && g.first_name.match(/(\d+)$/)?.[1]; if (n) byKey.set(`gast:${n}`, g); }
+  return {
+    D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
+    canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
+    ui: state.ui, home: state.home, editHome: state.editHome, read: state.read,
+  };
+}
 
 function render() {
   if (!state.me || state.me.must_change_password) return;
   if (sheet.open) sheet.close();
   const r = route();
   const [a = '', b] = r;
+  const c = ctx();
   let html; let tab = 'meer'; let after = null;
-  if (a === '') { html = viewHome(); tab = 'home'; }
-  else if (a === 'meer') html = viewMenu();
-  else if (a === 'team') { html = viewTeam(); tab = 'team'; }
-  else if (FUNCS[a]) {
-    html = viewPlaceholder(FUNCS[a].title, ['wedstrijden', 'agenda'].includes(a) ? null : '#/meer');
-    if (a === 'wedstrijden' || a === 'agenda') tab = a;
-  }
+  if (a !== '') state.editHome = false;
+  if (a === '') { html = portaal(c); tab = 'home'; }
+  else if (a === 'meer') html = viewMenu(c);
   else if (a === 'profiel') html = viewProfile();
-  else if (a === 'meldingen') html = viewPlaceholder('Meldingen');
   else if (a === 'beheer' && state.me.is_admin && b === 'leden') html = viewAdminMembers();
   else if (a === 'beheer' && state.me.is_admin && b === 'teamcode') { html = viewTeamCode(); after = loadTeamCode; }
   else if (a === 'beheer' && state.me.is_admin && b === 'logboek') { html = viewLog(); after = loadLog; }
   else if (a === 'beheer' && state.me.is_admin && b === 'seizoen') html = viewNewSeason();
-  else { location.replace('#/'); return; }
-  app.innerHTML = shell(html, tab);
+  else {
+    const page = sectionRoute(c, r);
+    if (page?.redirect) { location.replace(page.redirect); return; }
+    if (!page) { location.replace('#/'); return; }
+    ({ html } = page); tab = page.nav;
+  }
+  app.innerHTML = shell(html, tab, c);
   const key = r.join('/');
   if (key !== state.lastRoute) { window.scrollTo(0, 0); state.lastRoute = key; }
+  // Actief tabblad in een schuifbare balk in beeld brengen (zonder de pagina te verschuiven).
+  for (const cur of document.querySelectorAll('.subnav [aria-current], .tabs [aria-current]')) {
+    const bar = cur.parentElement;
+    const x = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft;
+    bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
+  }
   after?.();
 }
 
 // ───────── Pagina's ─────────
-function viewHome() {
-  return `<h1 class="sr-only">Home</h1><div class="home">${HOME.map((s) => `
-    <a class="slot slot-${s.size}${s.red ? ' red' : ''}" href="#/${s.to}">
-      <h2>${esc(s.title)}</h2>
-      <span class="slot-empty">${s.size === 'klein' ? 'Nog leeg' : 'Nog niets ingevuld'}</span>
-    </a>`).join('')}</div>`;
-}
-
-function viewPlaceholder(title, back = '#/meer') {
-  return `${pageHead(title, back)}
-    <div class="card empty">${icon('news')}<p>Deze pagina wordt nog ingevuld.</p></div>`;
-}
-
-function viewMenu() {
-  const tile = (key, i) => `<a class="tile${i % 2 ? ' red' : ''}" href="#/${key}">${icon(FUNCS[key].icon)}<span>${esc(FUNCS[key].title)}</span></a>`;
-  const groups = GROUPS.map(([name, keys]) => `<section class="group"><h2>${name}</h2><div class="tiles">${keys.map(tile).join('')}</div></section>`).join('');
+function viewMenu(c) {
   const rowLink = (href, ic, label) => `<a class="row" href="${href}">${icon(ic)}<span class="grow">${label}</span>${icon('chevron')}</a>`;
   const admin = state.me.is_admin ? `
-    <section class="group"><h2>Beheer</h2><div class="list">
+    <h2 class="list-title">Beheer</h2><div class="list">
       ${rowLink('#/beheer/leden', 'shield', 'Teamleden en rollen')}
       ${rowLink('#/beheer/teamcode', 'key', 'Teamcode')}
       ${rowLink('#/beheer/logboek', 'log', 'Logboek')}
       ${rowLink('#/beheer/seizoen', 'refresh', 'Nieuw seizoen')}
-    </div></section>` : '';
-  return `${pageHead('Alle functies', null)}${groups}
-    <section class="group"><h2>Instellingen</h2><div class="list">
+    </div>` : '';
+  return meer(c, `
+    <h2 class="list-title">Instellingen</h2><div class="list">
       ${rowLink('#/profiel', 'user', 'Profiel')}
       ${rowLink('#/meldingen', 'bell', 'Meldingen')}
       <button class="row" data-action="logout">${icon('logout')}<span class="grow">Uitloggen</span></button>
-    </div></section>${admin}`;
-}
-
-function memberRow(m, extra = '') {
-  return `<div class="row static">${avatar(m)}<span class="grow"><span class="name">${esc(fullName(m))}</span>${extra}</span></div>`;
-}
-
-function viewTeam() {
-  const active = state.members.filter((m) => !m.archived_at && !m.is_hidden); // verborgen account: alleen in Beheer
-  const selectie = active.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
-  const staf = active.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
-  const gasten = active.filter((m) => m.role === 'gast');
-  const sc = (m) => (m.role === 'spelercoach' ? ' <span class="badge blue">Spelercoach</span>' : '');
-  const list = (arr, empty, extra = () => '') => (arr.length
-    ? `<div class="list">${arr.map((m) => memberRow(m, extra(m))).join('')}</div>`
-    : `<div class="card empty"><p>${empty}</p></div>`);
-  const tab = state.teamTab;
-  const body = tab === 'staf'
-    ? list(staf, 'Nog geen staf.', (m) => (m.role === 'spelercoach' ? ' <span class="badge blue">Spelercoach</span>' : ' <span class="badge red">Coach</span>'))
-    : `${list(selectie, 'Nog niemand in de selectie.', sc)}
-       <h2 class="list-title">Gastplekken</h2>${list(gasten, 'Geen gastplekken.')}`;
-  return `${pageHead('Selectie en staf', null)}
-    <div class="tabs" role="tablist">
-      <button role="tab" aria-selected="${tab === 'selectie'}" data-action="team-tab" data-tab="selectie">Selectie <span class="num">(${selectie.length})</span></button>
-      <button role="tab" aria-selected="${tab === 'staf'}" data-action="team-tab" data-tab="staf">Staf <span class="num">(${staf.length})</span></button>
-    </div>${body}`;
+    </div>${admin}`);
 }
 
 function viewProfile() {
@@ -480,7 +409,7 @@ function viewAdminMembers() {
       <span class="muted small">@${esc(m.username)}</span></span>
       ${roleBadge(m)}${m.is_admin ? ' <span class="badge grey">Admin</span>' : ''}${m.is_hidden ? ' <span class="badge grey">Verborgen</span>' : ''}
     </button>`).join('');
-  return `${pageHead('Teamleden en rollen')}
+  return `${pageHead('Teamleden en rollen', 'Beheer')}
     <label class="search"><span hidden>Zoeken</span><input type="search" placeholder="Zoek op naam of gebruikersnaam" value="${esc(state.adminQuery)}" data-input="admin-search"></label>
     <div class="chips">${chips}</div>
     ${people.length ? `<div class="list" data-member-list>${rows}</div>` : '<div class="card empty" data-member-list><p>Niemand gevonden.</p></div>'}
@@ -520,7 +449,7 @@ function openMemberSheet(id, tempPassword = null) {
 }
 
 function viewTeamCode() {
-  return `${pageHead('Teamcode')}
+  return `${pageHead('Teamcode', 'Beheer')}
     <div class="card center">
       <p class="muted">Met deze code maakt een nieuw teamlid een account. Stuur hem alleen in de teamapp van WhatsApp.</p>
       <div class="code" data-code>········</div>
@@ -553,7 +482,7 @@ const LOG_TEXT = {
   verwijderd: (a, _t, d) => `${a} verwijderde het account van ${d.naam ?? 'iemand'} definitief`,
 };
 function viewLog() {
-  return `${pageHead('Logboek')}<div data-log><div class="card empty"><p>Laden…</p></div></div>`;
+  return `${pageHead('Logboek', 'Beheer')}<div data-log><div class="card empty"><p>Laden…</p></div></div>`;
 }
 async function loadLog() {
   const rows = await busy(null, async () => must(await sb.from('audit_log').select('*').order('id', { ascending: false }).limit(200)));
@@ -567,7 +496,7 @@ async function loadLog() {
 }
 
 function viewNewSeason() {
-  return `${pageHead('Nieuw seizoen')}
+  return `${pageHead('Nieuw seizoen', 'Beheer')}
     <div class="card empty">${icon('refresh')}<p>Deze knop wordt later gebouwd (concept §10): eerst een Excel met alles van het seizoen, daarna alles terug naar 0.</p></div>`;
 }
 
@@ -598,7 +527,32 @@ const ACTIONS = {
     if (ok) { toast('Google ontkoppeld'); render(); }
   },
   'logout': async (el) => { await busy(el, async () => must(await sb.auth.signOut())); },
-  'team-tab': (el) => { state.teamTab = el.dataset.tab; render(); },
+  // ── Pagina's (voorbeelddata: wijzigingen blijven in dit scherm) ──
+  'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; render(); },
+  'react': (el) => {
+    const a = [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === el.dataset.id);
+    if (!a) return;
+    a.reacties[state.me.username] = el.dataset.v;
+    render(); toast('Voorbeeld: niet opgeslagen');
+  },
+  'poll-vote': (el) => {
+    const p = state.demo.polls.find((x) => x.id === el.dataset.id);
+    if (!p) return;
+    p.stemmen[state.me.username] = Number(el.dataset.i);
+    render(); toast('Voorbeeld: niet opgeslagen');
+  },
+  'concept': (el) => toast(`Concept: "${el.textContent.trim()}" wordt later gebouwd`),
+  'note-read': (el) => { markRead([el.dataset.id]); location.hash = el.getAttribute('href'); },
+  'notes-read': () => { markRead(notifications(ctx()).map((n) => n.id)); render(); },
+  // ── Homepage-indeling ──
+  'home-edit': () => { state.editHome = !state.editHome; render(); },
+  'home-reset': (el) => saveHome(el, null, 'Standaardindeling hersteld'),
+  'widget-pick': (el) => { sheet.innerHTML = chooser(ctx(), Number(el.dataset.slot)); if (!sheet.open) sheet.showModal(); },
+  'widget-set': (el) => {
+    const home = resolveHome(ctx(), state.home);
+    home[Number(el.dataset.slot)] = el.dataset.key;
+    return saveHome(el, home, 'Opgeslagen');
+  },
   'admin-filter': (el) => { state.adminFilter = el.dataset.filter; render(); },
   'member-open': (el) => openMemberSheet(el.dataset.id),
   'sheet-close': () => sheet.close(),
@@ -661,6 +615,20 @@ const ACTIONS = {
   },
 };
 
+async function saveHome(btn, home, msg) {
+  const ok = await busy(btn, async () => { must(await sb.rpc('set_my_home', { p_home: home })); return true; });
+  if (!ok) return;
+  state.home = home; render(); toast(msg);
+}
+
+// Gelezen meldingen per account in localStorage (geen persoonsgegevens, alleen ids).
+const readKey = () => `odc-gelezen-${state.me.id}`;
+function readStore() { try { return JSON.parse(localStorage.getItem(readKey()) ?? '[]'); } catch { return []; } }
+function markRead(ids) {
+  ids.forEach((id) => state.read.add(id));
+  try { localStorage.setItem(readKey(), JSON.stringify([...state.read])); } catch { /* privémodus: alleen in dit scherm */ }
+}
+
 async function callAdminUser(body) {
   const { data } = await sb.auth.getSession();
   const res = await fetch(`${SUPABASE_URL}/functions/v1/admin-user`, {
@@ -687,6 +655,13 @@ function onClick(e) {
 
 function onInput(e) {
   const el = e.target;
+  if (el.dataset.input === 'minute') {
+    // alleen veld en bank opnieuw tekenen, zodat de schuif niet onder je vinger verdwijnt
+    state.ui[`min_${el.dataset.id}`] = el.value;
+    const box = document.querySelector('[data-lineup]');
+    if (box) box.innerHTML = lineupHtml(ctx(), el.dataset.id, Number(el.value));
+    return;
+  }
   if (el.dataset.input === 'admin-search') {
     state.adminQuery = el.value;
     // alleen de lijst opnieuw tekenen, zodat het zoekveld de focus houdt

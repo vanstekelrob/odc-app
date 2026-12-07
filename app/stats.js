@@ -1,0 +1,138 @@
+// Berekeningen voor de pagina's: puur (geen DOM, geen netwerk), getest in tests/stats.test.mjs.
+// Alles wordt uit de wedstrijden, activiteiten, boetes en kratjes berekend; er wordt niets dubbel bewaard (concept §9.3).
+// Spelers zijn sleutels (gebruikersnaam, of 'gast:1'..'gast:3' voor de gastplekken).
+
+export const isGast = (k) => typeof k === 'string' && k.startsWith('gast:');
+export const MATCH_MIN = 90;
+
+export const played = (D) => D.wedstrijden.filter((w) => w.status === 'gespeeld');
+export const result = (w) => (w.voor > w.tegen ? 'W' : w.voor === w.tegen ? 'G' : 'V');
+export const where = (w) => (w.odcThuis ? 'thuis' : 'uit');
+const inWhere = (w, f) => !f || f === 'alle' || where(w) === f;
+
+// Volgende wedstrijd en laatste uitslag ten opzichte van "vandaag".
+export const nextMatch = (D) => D.wedstrijden.find((w) => w.status !== 'gespeeld' && w.datum >= D.vandaag) ?? null;
+export const lastMatch = (D) => played(D).at(-1) ?? null;
+
+export function record(D, f = 'alle') {
+  const ws = played(D).filter((w) => inWhere(w, f));
+  const r = { g: ws.length, w: 0, gl: 0, v: 0, dv: 0, dt: 0, vorm: ws.map(result) };
+  for (const w of ws) {
+    r.dv += w.voor; r.dt += w.tegen;
+    const x = result(w); if (x === 'W') r.w++; else if (x === 'G') r.gl++; else r.v++;
+  }
+  r.ds = r.dv - r.dt; r.p = r.w * 3 + r.gl;
+  return r;
+}
+
+// Records van dit seizoen (concept §9.6).
+export function records(D) {
+  const ws = played(D);
+  if (!ws.length) return null;
+  const bigWin = ws.filter((w) => w.voor > w.tegen).sort((a, b) => (b.voor - b.tegen) - (a.voor - a.tegen) || b.voor - a.voor)[0] ?? null;
+  const mostGoals = [...ws].sort((a, b) => b.voor - a.voor)[0];
+  let best = 0, cur = 0, bestEnd = null;
+  for (const w of ws) { cur = result(w) === 'V' ? 0 : cur + 1; if (cur > best) { best = cur; bestEnd = w; } }
+  return { bigWin, mostGoals, unbeaten: best, unbeatenEnd: bestEnd };
+}
+
+// Ranglijst met gedeelde plaatsen; nullen doen niet mee.
+export function ranking(counts) {
+  const rows = [...counts].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  let rank = 0, prev = null;
+  return rows.map(([key, n], i) => { if (n !== prev) { rank = i + 1; prev = n; } return { key, n, rank }; });
+}
+const tally = (keys) => { const m = new Map(); for (const k of keys) if (k && !isGast(k)) m.set(k, (m.get(k) ?? 0) + 1); return m; };
+
+// Gastplekken en eigen doelpunten van de tegenstander tellen niet mee in ranglijsten (besluit §16 punt 5).
+export const goalCounts = (D, f) => tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => (g.door === 'eigen' ? null : g.door))));
+export const assistCounts = (D, f) => tally(played(D).filter((w) => inWhere(w, f)).flatMap((w) => w.goals.map((g) => g.assist)));
+export const motmCounts = (D) => tally(played(D).flatMap((w) => w.motm?.winnaars ?? []));
+export const ownGoals = (D) => played(D).reduce((n, w) => n + w.goals.filter((g) => g.door === 'eigen').length, 0);
+
+// Wie stond er op welke plek op minuut m (tijdlijn van de opstelling, §9.2).
+export function lineupAt(w, minute) {
+  const veld = { ...w.basis };
+  for (const s of w.wissels) {
+    if (s.min > minute) break;
+    const plek = Object.keys(veld).find((p) => veld[p] === s.uit);
+    if (plek) veld[plek] = s.in;
+  }
+  return veld;
+}
+
+// Gespeelde minuten (ook bij doorwisselen: in- en uitstappen worden opgeteld).
+export function minutes(w, key) {
+  let on = Object.values(w.basis).includes(key) ? 0 : null, total = 0;
+  for (const s of w.wissels) {
+    if (s.uit === key && on !== null) { total += s.min - on; on = null; }
+    else if (s.in === key && on === null) on = s.min;
+  }
+  if (on !== null) total += MATCH_MIN - on;
+  return total;
+}
+
+const pastTrainings = (D) => D.activiteiten.filter((a) => a.soort === 'training' && a.datum <= D.vandaag);
+
+export function playerStats(D, key) {
+  const ws = played(D);
+  const mine = ws.filter((w) => w.selectie.includes(key));
+  const starts = mine.filter((w) => Object.values(w.basis).includes(key)).length;
+  const subIns = mine.filter((w) => !Object.values(w.basis).includes(key) && w.wissels.some((s) => s.in === key)).length;
+  const tr = pastTrainings(D);
+  const fines = D.boetes.filter((b) => b.speler === key);
+  const amount = (b) => D.boetelijst.find((x) => x.id === b.boete)?.bedrag ?? 0;
+  return {
+    selecties: mine.length, basis: starts, invaller: subIns, minuten: mine.reduce((n, w) => n + minutes(w, key), 0),
+    goals: ws.reduce((n, w) => n + w.goals.filter((g) => g.door === key).length, 0),
+    assists: ws.reduce((n, w) => n + w.goals.filter((g) => g.assist === key).length, 0),
+    motm: ws.filter((w) => w.motm?.winnaars.includes(key)).length,
+    training: { ja: tr.filter((a) => a.reacties[key] === 'ja').length, totaal: tr.length },
+    wedstrijd: { ja: ws.filter((w) => w.reacties[key] === 'ja').length, totaal: ws.length },
+    boetes: { aantal: fines.length, totaal: fines.reduce((n, b) => n + amount(b), 0), open: fines.filter((b) => !b.betaald).reduce((n, b) => n + amount(b), 0) },
+    kratjes: D.kratjes.filter((k) => k.speler === key).length,
+    rijden: D.wedstrijden.filter((w) => w.rijders.includes(key)).length,
+  };
+}
+
+// Boetepot (§9.9): totalen en stand per speler, optioneel binnen een periode 'YYYY-MM'.
+export function finePot(D, month = null) {
+  const fines = D.boetes.filter((b) => !month || b.datum.startsWith(month));
+  const amount = (b) => D.boetelijst.find((x) => x.id === b.boete)?.bedrag ?? 0;
+  const per = new Map();
+  let uit = 0, betaald = 0;
+  for (const b of fines) {
+    const a = amount(b); uit += a; if (b.betaald) betaald += a;
+    const p = per.get(b.speler) ?? { key: b.speler, totaal: 0, open: 0, aantal: 0 };
+    p.totaal += a; p.aantal++; if (!b.betaald) p.open += a;
+    per.set(b.speler, p);
+  }
+  const rows = [...per.values()].sort((a, b) => b.totaal - a.totaal || b.open - a.open);
+  let rank = 0, prev = null;
+  rows.forEach((r, i) => { if (r.totaal !== prev) { rank = i + 1; prev = r.totaal; } r.rank = rank; });
+  return { uitgedeeld: uit, betaald, open: uit - betaald, rows, amount };
+}
+
+// Kratjes (§9.10): wie het minst haalde is aan de beurt; gelijk → wie het langst geleden haalde; nooit = langst geleden.
+// Daarna op naam (aanname, nog te bevestigen).
+export function crateOrder(D, keys, nameOf) {
+  return keys.map((key) => {
+    const mine = D.kratjes.filter((k) => k.speler === key);
+    return { key, n: mine.length, laatst: mine.at(-1)?.datum ?? null };
+  }).sort((a, b) => a.n - b.n || (a.laatst ?? '').localeCompare(b.laatst ?? '') || nameOf(a.key).localeCompare(nameOf(b.key), 'nl'));
+}
+
+// Agenda: wedstrijden en activiteiten in één lijst op datum.
+export function agenda(D) {
+  const ws = D.wedstrijden.map((w) => ({
+    id: w.id, soort: 'wedstrijd', titel: `${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${w.tegenstander}`, datum: w.datum, tijd: w.tijd,
+    locatie: w.locatie.naam, reacties: w.reacties, wedstrijd: w,
+  }));
+  return [...ws, ...D.activiteiten].sort((a, b) => a.datum.localeCompare(b.datum) || (a.soort === 'wedstrijd' ? -1 : 1));
+}
+
+export function rideCounts(D) {
+  const m = new Map();
+  for (const w of D.wedstrijden) for (const k of w.rijders) m.set(k, (m.get(k) ?? 0) + 1);
+  return m;
+}
