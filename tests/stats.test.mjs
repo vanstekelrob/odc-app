@@ -1,6 +1,6 @@
 // Rekenregels van de pagina's, gecontroleerd op de voorbeelddata (die zelf weer klopt met voetbal.nl).
 import assert from 'node:assert/strict';
-import { DEMO as D } from '../app/demo.js';
+import { DEMO as D } from './voorbeelddata.js';
 import * as S from '../app/stats.js';
 
 const r = S.record(D);

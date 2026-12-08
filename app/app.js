@@ -5,10 +5,11 @@ import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js
 import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
-import { DEMO } from './demo.js';
-import { sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
+import { BASIS } from './basis.js';
+import { sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
+import * as DT from './darts.js';
 import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
@@ -27,7 +28,7 @@ const state = {
   authView: 'login',        // login | signup
   pendingPhoto: null,       // foto gekozen bij aanmelden, upload na eerste login
   adminFilter: 'alle', adminQuery: '',
-  demo: structuredClone(DEMO), // voorbeelddata; reageren en stemmen veranderen alleen deze kopie (niet opgeslagen)
+  demo: structuredClone(BASIS), // teamgegevens; refresh() vult ze uit de database
   ui: {},                   // filters en tabbladen van de pagina's
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
@@ -38,6 +39,7 @@ const state = {
   luGast: {},               // niet-opgeslagen gastnamen, zelfde sleutels
   luSel: null,              // gekozen plek of speler bij tikken
   toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
+  darts: { ...DT.load(localStorage), invoer: '', fout: null }, // dartcounter: alleen op dit toestel
   dc: { tekst: '', melding: null, plan: null, done: null }, // Don Carlo: de zin, wat hij niet begreep, het voorstel, het laatste resultaat (met ongedaan maken)
 };
 
@@ -194,7 +196,6 @@ async function loadCore() {
   state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
   state.me = members.find((m) => m.user_id === state.session.user.id && !m.archived_at) ?? null;
-  // De echte agenda, wedstrijden en overige competitiewedstrijden vervangen de voorbeelddata.
   state.demo.vandaag = localDate();
   state.demo.odc = team?.name ?? state.demo.odc;
   state.demo.wedstrijden = matches.map(toMatch);
@@ -336,7 +337,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: ['spelercoach', 'coach', 'trainer'].includes(state.me.role), isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, read: state.read, today: localDate(),
-    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep,
+    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep, darts: state.darts,
   };
 }
 
@@ -641,7 +642,7 @@ const ACTIONS = {
     if (ok) { toast('Google ontkoppeld'); render(); }
   },
   'logout': async (el) => { await busy(el, async () => must(await sb.auth.signOut())); },
-  // ── Pagina's (voorbeelddata: wijzigingen blijven in dit scherm) ──
+  // ── Pagina's ──
   'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; if (el.dataset.k === 'per') state.luSel = null; render(); },
   // ── Opstelling ──
   'lu-save': async (el) => {
@@ -696,7 +697,6 @@ const ACTIONS = {
   'poll-vote': async (el) => {
     const p = state.demo.polls.find((x) => x.id === el.dataset.id), i = Number(el.dataset.i);
     if (!p || p.stemmen[state.me.username] === i) return;
-    if (!p.deadline) { p.stemmen[state.me.username] = i; render(); return toast('Voorbeeld: niet opgeslagen'); }
     const ok = await busy(el, async () => { must(await sb.rpc('poll_vote', { p_poll: p.id, p_optie: i })); return true; });
     if (ok) { await busy(null, refresh); toast('Stem opgeslagen'); }
   },
@@ -768,6 +768,32 @@ const ACTIONS = {
   'toep-again': () => { const t = state.toep; t.setup.namen = t.potje.spelers.map((s) => s.naam); t.potje = T.newPotje(t.setup); toepCommit(); toast('Nieuw potje, zelfde spelers'); },
   'toep-join-open': () => { sheet.innerHTML = toepJoinSheet(ctx()); if (!sheet.open) sheet.showModal(); document.getElementById('toep-join-naam')?.focus(); },
   'toep-join': (el) => toepJoin(el.dataset.naam),
+  'darts-set': (el) => { const s = state.darts.setup, k = el.dataset.k; s[k] = k === 'uit' ? el.dataset.v : Number(el.dataset.v); dartsCommit(); },
+  'darts-legs': (el) => { const s = state.darts.setup; s.legs = Math.min(DT.LEGS_MAX, Math.max(1, s.legs + Number(el.dataset.d))); dartsCommit(); },
+  'darts-start': () => {
+    const d = state.darts, namen = dartsNamen(ctx(), d.setup);
+    if (namen.some((n) => !n)) return toast('Kies twee spelers');
+    if (namen[0].toLowerCase() === namen[1].toLowerCase()) return toast('Kies twee verschillende spelers');
+    d.potje = DT.newPotje(d.setup, namen); dartsCommit();
+  },
+  'darts-key': (el) => {
+    const d = state.darts, v = Number(d.invoer + el.dataset.v);
+    if (v > 180) d.fout = 'Hoogstens 180 per beurt'; else { d.invoer = String(v); d.fout = null; }
+    render();
+  },
+  'darts-wis': () => { const d = state.darts; d.invoer = d.invoer.slice(0, -1); d.fout = null; render(); },
+  'darts-ok': () => dartsGooi(Number(state.darts.invoer || 0)),
+  'darts-snel': (el) => dartsGooi(Number(el.dataset.v)),
+  'darts-bust': () => { if (DT.bust(state.darts.potje)) { piep('bust'); dartsCommit(); } },
+  'darts-uit': (el) => { sheet.close(); dartsBeurt(Number(el.dataset.v), Number(el.dataset.n)); },
+  'darts-undo': () => { if (DT.undo(state.darts.potje)) { dartsCommit(); toast('Laatste beurt ongedaan gemaakt'); } },
+  'darts-geluid': () => { const s = state.darts.setup; s.geluid = !s.geluid; dartsCommit(); toast(s.geluid ? 'Geluid aan' : 'Geluid uit'); },
+  'darts-end': () => {
+    const d = state.darts;
+    if (DT.stand(d.potje).winnaar == null && d.potje.beurten.length && !confirm('Potje stoppen? De stand van dit potje gaat weg.')) return;
+    d.potje = null; dartsCommit();
+  },
+  'darts-again': () => { const d = state.darts; d.potje = DT.newPotje(d.setup, d.potje.namen); dartsCommit(); toast('Nieuw potje, zelfde spelers'); },
   'toep-settings': () => { sheet.innerHTML = toepSettings(ctx()); if (!sheet.open) sheet.showModal(); },
   'ft-edit': (el) => openFineTypeSheet(el.dataset.id ?? null),
   'ft-del': async (el) => {
@@ -947,7 +973,7 @@ function applyLineups(teamRows, mine, concepts) {
   for (const w of state.demo.wedstrijden) applyLineupToMatch(w.id);
 }
 
-// Kratjes, uitslagen en correcties uit de database vervangen de voorbeelddata daarvan.
+// Kratjes, uitslagen en correcties uit de database.
 function applyCratesAndResults(crates, results, goals, corrections, cards) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.kratjes = crates.map((r) => ({ datum: r.datum, speler: key.get(r.member_id), door: key.get(r.door) })).filter((r) => r.speler);
@@ -965,7 +991,7 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
   }
 }
 
-// Boetelijst en boetes uit de database vervangen de voorbeeldboetes (de pot begint bij 0).
+// Boetelijst en boetes uit de database (de pot begint bij 0).
 function applyFines(types, fines) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag), kaart: t.kaart ?? null }));
@@ -973,7 +999,7 @@ function applyFines(types, fines) {
     .filter((f) => f.speler);
 }
 
-// Polls uit de database vervangen de voorbeeldpolls. Bij een anonieme poll komt alleen je eigen stem mee;
+// Polls uit de database. Bij een anonieme poll komt alleen je eigen stem mee;
 // de aantallen komen voor elke poll uit poll_counts.
 function applyPolls(polls, votes, counts) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
@@ -1046,6 +1072,47 @@ function toepFinish() {
   if (!p.klaar && p.log.length && !confirm('Potje stoppen? De stand van dit potje gaat weg.')) return;
   t.setup.namen = p.spelers.map((s) => s.naam);
   t.potje = null; toepCommit();
+}
+
+// ───────── Darts (scorebord op dit toestel) ─────────
+function dartsCommit() {
+  const d = state.darts;
+  d.invoer = ''; d.fout = null;
+  try { DT.save(localStorage, { setup: d.setup, potje: d.potje }); } catch { toast('Opslaan op dit toestel lukt niet'); }
+  render();
+}
+// Worp invoeren; bij uitgooien eerst vragen met hoeveel pijlen (als dat aan staat en er keus is).
+function dartsGooi(score) {
+  const d = state.darts, r = DT.check(d.potje, score);
+  if (r.fout) { d.fout = r.fout; d.invoer = ''; return render(); }
+  if (r.uit && d.setup.pijlen && r.min < 3) {
+    const st = DT.stand(d.potje);
+    sheet.innerHTML = dartsUitSheet(st.spelers[st.aan].naam, score, r.min); sheet.showModal(); return;
+  }
+  dartsBeurt(score, 3);
+}
+function dartsBeurt(score, pijlen) {
+  const p = state.darts.potje, wie = DT.stand(p).aan, r = DT.gooi(p, score, pijlen);
+  if (r.fout) return;
+  const st = DT.stand(p), naam = st.spelers[wie].naam;
+  if (r.bust) piep('bust');
+  else if (r.uit) { piep('leg'); toast(st.winnaar != null ? `${naam} wint het potje!` : `${naam} wint de leg`); }
+  else if (score === 180) { piep('180'); toast('180!'); }
+  dartsCommit();
+}
+// Korte toon zonder geluidsbestanden: 180, bust of leg.
+let audio = null;
+function piep(soort) {
+  if (!state.darts.setup.geluid) return;
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+    const tonen = { 180: [660, 880, 1046], bust: [220, 150], leg: [523, 659, 784] }[soort];
+    o.type = soort === 'bust' ? 'sawtooth' : 'triangle';
+    tonen.forEach((f, i) => o.frequency.setValueAtTime(f, t + i * 0.09));
+    g.gain.setValueAtTime(0.12, t); g.gain.exponentialRampToValueAtTime(0.001, t + tonen.length * 0.09 + 0.12);
+    o.connect(g).connect(audio.destination); o.start(t); o.stop(t + tonen.length * 0.09 + 0.12);
+  } catch { /* geen geluid: niet erg */ }
 }
 
 // Boete uitdelen: speler en boete uit de boetelijst (naam en bedrag legt de database vast).
@@ -1229,7 +1296,7 @@ function onPointerUp(e) {
 }
 function onPointerCancel() { cancelAnimationFrame(drag?.raf); if (drag?.ghost) { drag.ghost.remove(); drag.el.classList.remove('dragging'); } drag = null; }
 
-// Opgeslagen aanwezigheid gaat boven de voorbeelddata (de activiteiten zelf zijn nog voorbeeld).
+// Opgeslagen aanwezigheid bij de wedstrijden en activiteiten.
 const findActivity = (id) => [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === id);
 function applyAttendance(rows) {
   const name = new Map(state.members.map((m) => [m.id, m.username]));
@@ -1411,6 +1478,15 @@ async function onChange(e) {
     return saveHome(el, home, 'Opgeslagen');
   }
   if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
+  if (el.dataset.change === 'darts-speler') { state.darts.setup.spelers[Number(el.dataset.i)] = el.value; return dartsCommit(); }
+  if (el.dataset.change === 'darts-gast' || el.dataset.change === 'darts-opt') {
+    // Geen render: een tik op Start direct na het typen mag niet verloren gaan.
+    const s = state.darts.setup;
+    if (el.dataset.change === 'darts-gast') s.gasten[Number(el.dataset.i)] = el.value.trim().slice(0, 20); else s[el.name] = el.checked;
+    DT.save(localStorage, { setup: s, potje: state.darts.potje });
+    if (el.dataset.change === 'darts-gast') document.querySelectorAll('[data-action="darts-set"][data-k="begint"]').forEach((b, i) => { b.textContent = dartsNamen(ctx(), s)[i] || `Speler ${i + 1}`; });
+    return;
+  }
   if (el.dataset.change === 'toep-opt') {
     const t = state.toep; t.setup[el.name] = el.checked;
     if (el.name === 'armoede' && t.potje) T.setRules(t.potje, t.potje.limiet, el.checked);

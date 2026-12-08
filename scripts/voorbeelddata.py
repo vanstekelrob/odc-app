@@ -1,4 +1,4 @@
-# Maakt app/demo.js: voorbeelddata voor het concept van alle pagina's (stap "concept per pagina", 2026-12-07).
+# Maakt tests/voorbeelddata.js: voorbeelddata voor het concept van alle pagina's (stap "concept per pagina", 2026-12-07).
 #
 # Bron: de Excel "ODC O23-3 wedstrijdgegevens" (voetbal.nl, 7 dec 2026): programma, uitslagen, stand en
 # Man of the Match. De echte spelers zijn vooraf (buiten deze repo) op volgorde van wedstrijden gekoppeld aan
@@ -6,7 +6,7 @@
 # Alles wat voetbal.nl niet heeft (doelpunten, assists, opstellingen, wissels, aanwezigheid, boetes, kratjes,
 # rijschema, stemmen) wordt hier met een vaste seed verzonnen, zodat het elke keer hetzelfde uitkomt.
 #
-# Gebruik: python -I scripts/voorbeelddata.py   (schrijft app/demo.js en controleert zichzelf)
+# Gebruik: python -I scripts/voorbeelddata.py   (schrijft tests/voorbeelddata.js en controleert zichzelf)
 import json, random
 from datetime import date, timedelta
 from pathlib import Path
@@ -303,8 +303,8 @@ def controleer(D):
 if __name__ == '__main__':
     D = maak()
     controleer(D)
-    out = Path(__file__).resolve().parent.parent / 'app' / 'demo.js'
+    out = Path(__file__).resolve().parent.parent / 'tests' / 'voorbeelddata.js'
     out.write_text('// VOORBEELDDATA voor het concept van de pagina\'s. Gemaakt door scripts/voorbeelddata.py; niet met de hand aanpassen.\n'
                    '// Vervalt per sectie zodra die sectie echte tabellen in de database krijgt.\n'
                    'export const DEMO = ' + json.dumps(D, ensure_ascii=False, separators=(',', ':')) + ';\n', encoding='utf-8')
-    print('demo.js geschreven:', out.stat().st_size, 'bytes,', len(D['wedstrijden']), 'wedstrijden,', len(D['activiteiten']), 'activiteiten,', len(D['boetes']), 'boetes')
+    print('voorbeelddata.js geschreven:', out.stat().st_size, 'bytes,', len(D['wedstrijden']), 'wedstrijden,', len(D['activiteiten']), 'activiteiten,', len(D['boetes']), 'boetes')
