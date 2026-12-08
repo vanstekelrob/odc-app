@@ -107,5 +107,17 @@ console.log('stats.test zetten: alles goed');
   assert.equal(S.assistCounts(D2).get('test_5'), 0, 'nooit onder 0');
   assert.equal(S.goalCounts(D2, 'thuis').get('test_14') ?? 0, S.goalCounts(D, 'thuis').get('test_14') ?? 0, 'filter: zonder correcties');
   assert.equal(S.playerStats(D2, 'test_5').goals, before + 2, 'spelerskaart telt correctie mee');
+  const w0 = S.played(D2)[0]; w0.kaarten = [...(w0.kaarten ?? []), { speler: 'test_3', kleur: 'geel' }];
+  const k0 = new Map(S.cardRanking(D2).map((r) => [r.key, r]));
+  const someone = k0.get('test_3');
+  D2.correcties = { ...D2.correcties, test_15: { geel: 2 }, [someone.key]: { geel: -100, rood: 1 }, 'gast:1': { rood: 3 }, test_9: { geel: 1, rood: -1 } };
+  const k = new Map(S.cardRanking(D2).map((r) => [r.key, r]));
+  assert.equal(k.get('test_15').geel, (k0.get('test_15')?.geel ?? 0) + 2, 'kaartcorrectie telt op');
+  assert.equal(k.get(someone.key).geel, 0, 'kaarten nooit onder 0');
+  assert.equal(k.get(someone.key).rood, someone.rood + 1);
+  assert.ok(!k.has('gast:1'), 'gastplek telt niet mee');
+  if (!k0.has('test_9')) assert.equal(k.get('test_9').geel, 1, 'rood −1 zonder kaarten blijft 0');
+  const rows = S.cardRanking(D2);
+  assert.ok(rows.every((r, i) => i === 0 || rows[i - 1].n > r.n || (rows[i - 1].n === r.n && rows[i - 1].rood >= r.rood)), 'volgorde');
 }
 console.log('stats.test correcties: alles goed');

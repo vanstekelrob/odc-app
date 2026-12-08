@@ -586,3 +586,19 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 .dc-note { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--blue-soft); color: var(--text); }
 .dc-note svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
 .dc-note p { margin-top: 4px; }
+/* Don Carlo: ronde knop midden in de kopbalk, altijd zichtbaar */
+.top { position: sticky; }
+.top .dc-btn { position: absolute; left: 50%; top: calc(4px + var(--safe-t)); transform: translateX(-50%); display: grid; justify-items: center; gap: 1px; text-decoration: none; color: var(--text); }
+.top .dc-btn img { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 2px var(--red, #E30613), 0 2px 6px rgba(0,0,0,.18); }
+.top .dc-btn span { font-size: .625rem; font-weight: 700; line-height: 1.05; text-align: center; white-space: nowrap; }
+.top .dc-btn[aria-current] img { box-shadow: 0 0 0 3px var(--blue), 0 2px 6px rgba(0,0,0,.18); }
+.top { min-height: calc(72px + var(--safe-t)); }
+@media (max-width: 400px) { .top .brand b { font-size: 1rem; } }
+.dc-intro { display: flex; gap: 14px; align-items: center; }
+.dc-intro img { border-radius: 50%; flex: none; }
+.dc-info .list-title:first-child { margin-top: 0; }
+.dc-list { margin: 0; padding-left: 20px; display: grid; gap: 6px; font-size: .9375rem; }
+/* kaarten corrigeren: naam boven, geel en rood eronder */
+.card-corr { flex-wrap: wrap; row-gap: 4px; }
+.card-corr .grow { flex: 1 1 calc(100% - 60px); }
+.card-corr .stepper { flex: 1 1 100%; padding-left: 46px; }

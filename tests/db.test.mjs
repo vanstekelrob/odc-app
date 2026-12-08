@@ -299,7 +299,7 @@ await user(B, `select set_match_result('w1', 1, 1, $1)`, [goals([{ door: mC, ass
 assert.equal((await user(C, `select count(*)::int n from match_goals where wedstrijd_id = 'w1'`))[0].n, 1, 'wijzigen vervangt de doelpunten');
 await user(B, `select set_match_result('w1', 0, 2, '[]')`);
 await fails(user(B, `select adjust_stat($1, 'goals', 2)`, [mA]), /\+1 of/);
-await fails(user(B, `select adjust_stat($1, 'kaarten', 1)`, [mA]), /goals of assists/);
+await fails(user(B, `select adjust_stat($1, 'kaarten', 1)`, [mA]), /goals, assists, geel of rood/);
 await fails(user(C, `select adjust_stat($1, 'goals', 1)`, [mA]), /alleen voor spelercoach/);
 await user(B, `select adjust_stat($1, 'goals', 1)`, [mA]);
 await user(B, `select adjust_stat($1, 'goals', 1)`, [mA]);
@@ -310,6 +310,15 @@ await fails(user(B, `update stat_corrections set goals = 9 where true`), /permis
 await fails(user(B, `select require_player($1)`, [mA]), /permission denied/);
 assert.deepEqual((await db.query(`select action from audit_log where action in ('kratje_plus','kratje_min','uitslag','correctie') order by id`)).rows.map((r) => r.action),
   ['kratje_plus', 'kratje_plus', 'kratje_plus', 'kratje_min', 'kratje_min', 'uitslag', 'uitslag', 'uitslag', 'correctie', 'correctie', 'correctie'], 'logboek');
+// kaarten corrigeren: geen boete erbij
+const boetesVoor = (await db.query(`select count(*)::int n from fines`)).rows[0].n;
+await user(B, `select adjust_stat($1, 'geel', 1)`, [mA]);
+await user(B, `select adjust_stat($1, 'geel', 1)`, [mA]);
+await user(B, `select adjust_stat($1, 'rood', -1)`, [mA]);
+assert.deepEqual((await user(C, `select goals, assists, geel, rood from stat_corrections where member_id = $1`, [mA]))[0], { goals: 2, assists: -1, geel: 2, rood: -1 });
+await user(B, `select adjust_stat($1, 'rood', 1)`, [mC]);
+assert.deepEqual((await user(C, `select goals, assists, geel, rood from stat_corrections where member_id = $1`, [mC]))[0], { goals: 0, assists: 0, geel: 0, rood: 1 }, 'nieuwe rij');
+assert.equal((await db.query(`select count(*)::int n from fines`)).rows[0].n, boetesVoor, 'correctie geeft geen boete');
 
 // ── Gelezen meldingen: per account, alleen je eigen ──
 await user(C, `select mark_notes_read($1)`, [['aanw-t2026-12-10', 'ops-w8']]);

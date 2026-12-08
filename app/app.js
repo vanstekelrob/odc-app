@@ -177,7 +177,7 @@ async function loadCore() {
     sb.from('crates').select('member_id,datum,door').order('id').then(must),
     sb.from('match_results').select('wedstrijd_id,voor,tegen').then(must),
     sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
-    sb.from('stat_corrections').select('member_id,goals,assists').then(must),
+    sb.from('stat_corrections').select('member_id,goals,assists,geel,rood').then(must),
     sb.from('notification_reads').select('note_id').then(must),
     sb.from('fine_types').select('id,naam,bedrag,kaart').order('volgorde').then(must),
     sb.from('fines').select('id,member_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
@@ -315,6 +315,7 @@ function shell(content, tab, c) {
   return `
     <header class="top">
       <a class="brand" href="#/"><img src="icons/wapen.png" alt="" width="34"><b>${esc(state.team?.name ?? 'ODC O23-3')}</b></a>
+      <a class="dc-btn" href="#/doncarlo"${tab === 'doncarlo' ? ' aria-current="page"' : ''}><img src="icons/doncarlo.png" alt="" width="44" height="44"><span>Vraag aan<br>Don Carlo</span></a>
       <a class="bell" href="#/meldingen" aria-label="Meldingen${unread ? `, ${unread} nieuw` : ''}">${icon('bell')}${unread ? `<span class="count num">${unread}</span>` : ''}</a>
       <a class="me" href="#/profiel" aria-label="Mijn profiel">${avatar(state.me, 'sm')}</a>
     </header>
@@ -355,7 +356,7 @@ function render() {
   else if (a === 'beheer' && state.me.is_admin && b === 'teamcode') { html = viewTeamCode(); after = loadTeamCode; }
   else if (a === 'beheer' && state.me.is_admin && b === 'logboek') { html = viewLog(); after = loadLog; }
   else if (a === 'beheer' && state.me.is_admin && b === 'seizoen') html = viewNewSeason();
-  else if (a === 'doncarlo' && c.canEdit) html = viewDonCarlo();
+  else if (a === 'doncarlo') { html = viewDonCarlo(c); tab = 'doncarlo'; }
   else {
     const page = sectionRoute(c, r);
     if (page?.redirect) { location.replace(page.redirect); return; }
@@ -384,8 +385,7 @@ function viewMenu(c) {
       ${rowLink('#/beheer/logboek', 'log', 'Logboek')}
       ${rowLink('#/beheer/seizoen', 'refresh', 'Nieuw seizoen')}
     </div>` : '';
-  const coach = c.canEdit ? `<h2 class="list-title">Coach</h2><div class="list">${rowLink('#/doncarlo', 'mic', 'Don Carlo')}</div>` : '';
-  return meer(c, `${coach}
+  return meer(c, `
     <h2 class="list-title">Instellingen</h2><div class="list">
       ${rowLink('#/profiel', 'user', 'Profiel')}
       ${rowLink('#/meldingen', 'bell', 'Meldingen')}
@@ -560,7 +560,7 @@ const LOG_TEXT = {
   don_carlo: (a, _t, d) => `${a} via Don Carlo (${DC_LABEL[d.actie] ?? d.actie}): "${d.zin}"`,
   uitslag_gewist: (a, _t, d) => `${a} wiste de uitslag van de wedstrijd ${wNaam(d.wedstrijd)}`,
   uitslag: (a, _t, d) => `${a} vulde de uitslag in van de wedstrijd ${wNaam(d.wedstrijd)}: ${d.voor}-${d.tegen} (ODC eerst)`,
-  correctie: (a, t, d) => `${a} corrigeerde de ${d.soort === 'goals' ? 'goals' : 'assists'} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
+  correctie: (a, t, d) => `${a} corrigeerde de ${{ goals: 'goals', assists: 'assists', geel: 'gele kaarten', rood: 'rode kaarten' }[d.soort] ?? d.soort} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
   opstelling_definitief: (a, _t, d) => `${a} maakte de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} definitief`,
   opstelling_concept: (a, _t, d) => `${a} zette de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} terug naar concept`,
   verwijderd: (a, _t, d) => `${a} verwijderde het account van ${d.naam ?? 'iemand'} definitief`,
@@ -938,7 +938,7 @@ function applyLineups(teamRows, mine, concepts) {
 function applyCratesAndResults(crates, results, goals, corrections, cards) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.kratjes = crates.map((r) => ({ datum: r.datum, speler: key.get(r.member_id), door: key.get(r.door) })).filter((r) => r.speler);
-  state.demo.correcties = Object.fromEntries(corrections.map((r) => [key.get(r.member_id), { goals: r.goals, assists: r.assists }]).filter(([k]) => k));
+  state.demo.correcties = Object.fromEntries(corrections.map((r) => [key.get(r.member_id), { goals: r.goals, assists: r.assists, geel: r.geel, rood: r.rood }]).filter(([k]) => k));
   for (const r of results) {
     const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id);
     if (!w) continue;
@@ -1298,10 +1298,9 @@ const DC_VOORBEELDEN = [
   ['Verplaatsen', 'De wedstrijd van zaterdag is verplaatst naar zondag 14:00'],
   ['Afgelasten', 'De volgende wedstrijd is afgelast'],
 ];
-function viewDonCarlo() {
+function viewDonCarlo(c) {
   const d = state.dc;
-  return `${pageHead('Don Carlo', 'Coach')}
-    <div class="card dc-ask">
+  const vraag = c.canEdit ? `<div class="card dc-ask">
       <label>Wat moet Don Carlo doen?<textarea data-input="dc" maxlength="300" rows="3" placeholder="Zeg of typ één opdracht">${esc(d.tekst)}</textarea></label>
       <div class="btn-row start"><button class="btn primary" data-action="dc-ask">Vraag Don Carlo</button>
         ${SpeechRec() ? `<button class="btn ghost" data-action="dc-mic">${micLabel(!!dcRec)}</button>` : ''}</div>
@@ -1310,9 +1309,23 @@ function viewDonCarlo() {
     ${d.melding ? `<div class="card"><b>Don Carlo begreep het niet helemaal</b><p class="small m0">${esc(d.melding)}</p></div>` : ''}
     ${d.done ? `<div class="card between"><span class="small"><b>Gedaan via Don Carlo</b><br>${esc(d.done.samenvatting)}</span>
       <button class="btn ghost sm" data-action="dc-undo">${icon('undo')}Ongedaan maken</button></div>` : ''}
-    <h2 class="list-title">Wat kan Don Carlo? <span class="muted">tik voor een voorbeeld</span></h2>
-    <div class="list">${DC_VOORBEELDEN.map(([t, z]) => `<button class="row" data-action="dc-voorbeeld" data-t="${esc(z)}"><span class="grow"><span class="name">${esc(t)}</span><span class="muted small">${esc(z)}</span></span></button>`).join('')}</div>
-    <p class="muted small">Don Carlo vult het formulier in; jij controleert en slaat op. In het logboek staat "via Don Carlo". Je zin gaat naar Google Gemini (of als reserve naar Groq) om te begrijpen wat je bedoelt; er gaat geen spelerslijst mee. Inspreken in Chrome gaat via de spraakdienst van Google. Hoogstens 40 vragen per dag.</p>`;
+    <h2 class="list-title">Voorbeelden <span class="muted">tik om te gebruiken</span></h2>
+    <div class="list">${DC_VOORBEELDEN.map(([t, z]) => `<button class="row" data-action="dc-voorbeeld" data-t="${esc(z)}"><span class="grow"><span class="name">${esc(t)}</span><span class="muted small">${esc(z)}</span></span></button>`).join('')}</div>`
+    : `<div class="card dc-intro"><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches en coaches kunnen hem iets laten doen.</p></div>`;
+  const li = (items) => `<ul class="dc-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
+  return `${pageHead('Don Carlo', 'Vraag aan', '#/')}
+    ${vraag}
+    <div class="card dc-info">
+      <h2 class="list-title">Wat kan Don Carlo?</h2>
+      ${li(['Een <b>boete</b> uitdelen aan een speler, uit de boetelijst.', 'De <b>uitslag van ODC</b> invullen, met doelpunten, assists en kaarten.',
+        'Een <b>overige uitslag</b> in de competitie invullen; de stand rekent zichzelf door.', 'Een wedstrijd van ODC <b>verplaatsen</b> (datum, tijd of locatie) of <b>afgelasten</b>.'])}
+      <h2 class="list-title">Limieten</h2>
+      ${li(['Alleen <b>spelercoaches en coaches</b> kunnen Don Carlo iets laten doen.', '<b>Eén opdracht</b> per keer, hoogstens <b>300 tekens</b>.',
+        'Hoogstens <b>40 vragen per 24 uur</b> per persoon.', 'Hij <b>slaat niets op</b> zonder jouw OK: hij vult het formulier in, jij controleert en drukt op Opslaan.',
+        'Twijfelt hij over een naam of boete, dan kies je zelf. Alles kun je achteraf gewoon met de knoppen wijzigen.', 'Vragen beantwoorden (zoals "wie is topscorer?") kan hij nog niet.'])}
+      <h2 class="list-title">Privacy</h2>
+      <p class="small m0">Je zin gaat naar Google Gemini (of als reserve naar Groq) om te begrijpen wat je bedoelt; bij de gratis versie mag Google die zin gebruiken om te verbeteren. Er gaat geen spelerslijst mee. Inspreken in Chrome gaat via de spraakdienst van Google. In het logboek staat "via Don Carlo".</p>
+    </div>`;
 }
 
 async function callFunction(name, body) {

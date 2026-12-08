@@ -359,13 +359,27 @@ function cardTop3(c) {
   const rows = S.cardRanking(c.D).filter(known(c)).slice(0, 3);
   return rows.length ? `<ol class="top3">${rows.map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span>${cardCells(r)}</li>`).join('')}</ol>` : '<p class="muted m0">Nog geen kaarten.</p>';
 }
+// Kaarten corrigeren met + en − per speler (geen boete erbij; die gaat alleen via de uitslag).
+function correctCards(c, rows) {
+  const n = new Map(rows.map((r) => [r.key, r]));
+  const step = (m, kleur, v) => `<span class="stepper">${cardChip(kleur)}<button class="btn ghost sm" data-action="stat-adj" data-key="${esc(m.username)}" data-kind="${kleur}" data-d="-1" aria-label="${kleur === 'geel' ? 'gele' : 'rode'} kaart eraf bij ${esc(fullName(m))}"${v ? '' : ' disabled'}>−</button>
+    <b class="num">${v}</b><button class="btn ghost sm" data-action="stat-adj" data-key="${esc(m.username)}" data-kind="${kleur}" data-d="1" aria-label="${kleur === 'geel' ? 'gele' : 'rode'} kaart erbij bij ${esc(fullName(m))}">+</button></span>`;
+  const open = c.ui.corr_kaarten === '1';
+  return `<div class="coachbar"><span class="kicker-dark">Coach</span>
+    <button class="btn ghost sm" data-action="ui" data-k="corr_kaarten" data-v="${open ? '0' : '1'}" aria-expanded="${open}">${open ? 'Corrigeren sluiten' : 'Corrigeren'}</button>
+    ${open ? `<p class="muted small m0">Kaarten komen uit de uitslagen. Klopt er iets niet, of zijn er kaarten van vóór de app, corrigeer het hier. Een correctie geeft geen boete.</p>
+      <div class="list">${players(c).map((m) => `<div class="row static card-corr">${c.avatar(m, 'sm')}<span class="grow name ell">${esc(fullName(m))}</span>
+        ${step(m, 'geel', n.get(m.username)?.geel ?? 0)}${step(m, 'rood', n.get(m.username)?.rood ?? 0)}</div>`).join('')}</div>` : ''}</div>`;
+}
+
 function pageKaarten(c) {
   const rows = S.cardRanking(c.D).filter(known(c));
   const tot = rows.reduce((t, r) => ({ geel: t.geel + r.geel, rood: t.rood + r.rood }), { geel: 0, rood: 0 });
   const body = `${kpis([[tot.geel, 'Geel'], [tot.rood, 'Rood', 'red']], 2)}
     ${rows.length ? tbl([['#', 'n'], ['Speler', 'wide'], [`${cardChip('geel')}<span class="sr-only">Geel</span>`, 'n'], [`${cardChip('rood')}<span class="sr-only">Rood</span>`, 'n']],
       rows.map((r) => ({ hl: r.key === c.meKey, cells: [[rk(r.rank), 'rkc'], [who(c, r.key), 'wide'], [r.geel, 'n b'], [r.rood, 'n b red']] }))) : empty('Nog geen kaarten.', 'shield')}
-    <p class="muted small">Kaarten worden ingevuld bij de uitslag op de wedstrijdkaart. Meeste kaarten bovenaan, bij gelijk aantal de meeste rode. Gastplekken tellen niet mee. Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p>`;
+    <p class="muted small">Kaarten worden ingevuld bij de uitslag op de wedstrijdkaart. Meeste kaarten bovenaan, bij gelijk aantal de meeste rode. Gastplekken tellen niet mee. Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p>
+    ${c.canEdit ? correctCards(c, rows) : ''}`;
   return page(c, { sec: 'statistieken', active: 'kaarten', title: 'Kaarten', back: 'statistieken', body });
 }
 

@@ -113,7 +113,13 @@ export function cardRanking(D) {
     const r = per.get(k.speler) ?? { key: k.speler, geel: 0, rood: 0 };
     r[k.kleur]++; per.set(k.speler, r);
   }
-  const rows = [...per.values()].map((r) => ({ ...r, n: r.geel + r.rood })).sort((a, b) => b.n - a.n || b.rood - a.rood);
+  // los + en − door de coach (kaarten van vóór de app of een vergissing); nooit onder 0
+  for (const [k, c] of Object.entries(D.correcties ?? {})) {
+    if (isGast(k) || !(c.geel || c.rood)) continue;
+    const r = per.get(k) ?? { key: k, geel: 0, rood: 0 };
+    r.geel = Math.max(0, r.geel + (c.geel ?? 0)); r.rood = Math.max(0, r.rood + (c.rood ?? 0)); per.set(k, r);
+  }
+  const rows = [...per.values()].map((r) => ({ ...r, n: r.geel + r.rood })).filter((r) => r.n > 0).sort((a, b) => b.n - a.n || b.rood - a.rood);
   let rank = 0, prev = null;
   rows.forEach((r, i) => { const t = `${r.n}/${r.rood}`; if (t !== prev) { rank = i + 1; prev = t; } r.rank = rank; });
   return rows;
