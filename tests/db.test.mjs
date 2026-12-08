@@ -552,6 +552,20 @@ assert.deepEqual(new Set((await user(C, `select winnaars from motm_stand() where
 await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where true`);
 assert.ok((await user(C, `select winnaars from motm_stand()`)).every((r) => r.winnaars !== null), 'gesloten rondes worden vastgezet');
 
+// ── Rijschema: coach/trainer kiest rijders bij een uitwedstrijd, iedereen leest ──
+await fails(user(C, `select set_match_drivers('w8', $1)`, [[mA]]), /alleen voor spelercoach/);
+await fails(user(B, `select set_match_drivers('w1', $1)`, [[mA]]), /alleen voor uitwedstrijden/);
+await fails(user(B, `select set_match_drivers('w77', $1)`, [[mA]]), /onbekende wedstrijd/);
+await fails(user(B, `select set_match_drivers('w8', $1)`, [[gast]]), /alleen teamleden/);
+await fails(user(B, `select set_match_drivers('w8', $1)`, [[X]]), /alleen teamleden/);
+await fails(user(B, `insert into match_drivers values ('w8', $1)`, [mA]), /permission denied/);
+await user(E, `select set_match_drivers('w8', $1)`, [[mA, mC, mA]]); // trainer mag; dubbel telt één keer
+assert.deepEqual((await user(C, `select member_id from match_drivers where wedstrijd_id = 'w8' order by member_id`)).map((r) => r.member_id), [mA, mC].sort(), 'iedereen leest');
+await user(B, `select set_match_drivers('w8', $1)`, [[mD]]);
+assert.deepEqual((await user(C, `select member_id from match_drivers`)).map((r) => r.member_id), [mD], 'vervangt de vorige keuze');
+assert.equal((await user(X, `select * from match_drivers`)).length, 0, 'geen teamlid ziet niets');
+await fails(user(B, `select set_match_drivers('w8', $1)`, [[mA, mB, mC, mD, mE, gast]]), /hoogstens 6|alleen teamleden/);
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);
@@ -560,7 +574,7 @@ assert.equal((await db.query(`select must_change_password m from members where i
 // ── Nieuw seizoen: alleen admin, met bevestiging; alles van het seizoen weg, accounts en boetelijst blijven ──
 const telSeizoen = async () => (await db.query(`select (select count(*) from fines) + (select count(*) from matches) + (select count(*) from league_matches)
   + (select count(*) from match_results) + (select count(*) from activities) + (select count(*) from polls) + (select count(*) from crates)
-  + (select count(*) from stat_corrections) + (select count(*) from attendance) + (select count(*) from motm_rounds) + (select count(*) from motm_votes) n`)).rows[0].n;
+  + (select count(*) from stat_corrections) + (select count(*) from attendance) + (select count(*) from motm_rounds) + (select count(*) from motm_votes) + (select count(*) from match_drivers) n`)).rows[0].n;
 assert.ok(Number(await telSeizoen()) > 0, 'er staat seizoensdata in');
 const ledenVoor = (await db.query(`select count(*)::int n from members`)).rows[0].n;
 await fails(user(C, `select season_reset('nieuw seizoen')`), /alleen voor admins/);

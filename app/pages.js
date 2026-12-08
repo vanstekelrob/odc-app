@@ -228,6 +228,7 @@ function matchCard(c, id, tab = '') {
         ${w.motm.winnaars.length ? h2('Man of the Match') : ''}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${editBar(c, `${w.datum <= c.today && !w.afgelast ? `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>` : ''}
+        ${w.odcThuis ? '' : `<button class="btn ghost sm" data-action="drivers-open" data-id="${w.id}">${icon('car')}Rijders kiezen</button>`}
         ${w.start ? `<button class="btn ghost sm" data-action="match-edit" data-id="${w.id}">${icon('edit')}Wijzigen of verplaatsen</button>
         ${gespeeld ? '' : `<button class="btn ghost sm" data-action="match-cancel" data-id="${w.id}">${w.afgelast ? 'Toch laten doorgaan' : 'Afgelasten'}</button>`}` : ''}`)}`;
   } else if (tab === 'opstelling') {
@@ -544,16 +545,15 @@ function pageActiviteit(c, id) {
 
 function pageRijschema(c) {
   const away = c.D.wedstrijden.filter((w) => !w.odcThuis);
-  const row = (w) => `<div class="row static${w.rijders.includes(c.meKey) ? ' mine' : ''}"><span class="dateblk${w.status === 'gespeeld' ? '' : ' next'}"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
+  const row = (w) => `<a class="row${w.rijders.includes(c.meKey) ? ' mine' : ''}" href="#/wedstrijd/${w.id}"><span class="dateblk${w.status === 'gespeeld' ? '' : ' next'}"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
     <span class="grow"><span class="name">${esc(teamShort(w.tegenstander))}</span><span class="muted small">${esc(plaats(w))} · ${w.rijders.map((k) => esc(sn(c, k))).join(', ') || 'nog niemand'}</span></span>
-    ${w.rijders.includes(c.meKey) ? badge('red', 'Jij rijdt') : ''}</div>`;
+    ${w.rijders.includes(c.meKey) ? badge('red', 'Jij rijdt') : ''}</a>`;
   const komend = away.filter((w) => w.status !== 'gespeeld'), geweest = away.filter((w) => w.status === 'gespeeld').reverse();
   const ranked = [...S.rideCounts(c.D)].map(([key, n]) => ({ key, n })).filter(known(c)).sort((a, b) => b.n - a.n || nm(c, a.key).localeCompare(nm(c, b.key), 'nl'));
   const body = `${h2('Komend')}${komend.length ? `<div class="list">${komend.map(row).join('')}</div>` : empty('Geen uitwedstrijden meer gepland.', 'car')}
     ${h2('Geweest')}<div class="list">${geweest.map(row).join('')}</div>
     ${h2('Ritten per speler')}${tbl([['Speler', 'wide'], ['Ritten', 'n']], ranked.map((r) => ({ hl: r.key === c.meKey, cells: [[who(c, r.key), 'wide'], [r.n, 'n b']] })))}
-    <p class="muted small">Het rijschema wordt voor het seizoen aangeleverd. Ruilen regel je nu via WhatsApp; ruilen in de app komt later.</p>
-    ${coachBar(c, ['Rijders aanpassen'])}`;
+    <p class="muted small">De rijders staan op de wedstrijdkaart${c.canEdit ? '; daar kies je ze ook (knop Rijders kiezen)' : ''}. Wie rijdt krijgt een melding. Ruilen regel je via WhatsApp met de coach.</p>`;
   return page(c, { sec: 'agenda', active: 'rijschema', title: 'Rijschema', back: 'agenda', body });
 }
 
@@ -869,12 +869,16 @@ const needsPositions = (c) => (c.me.role === 'speler' || c.me.role === 'spelerco
 export function notifications(c) {
   const out = [];
   if (needsPositions(c)) out.push({ id: 'posities', ic: 'field', t: 'Kies je 1e en 2e positie in je profiel', href: 'profiel', d: c.today });
-  const next = S.nextMatch(c.D);
-  const tr = upcoming(c).find((a) => a.soort === 'training' && !myReaction(c, a));
-  if (tr) out.push({ id: `aanw-${tr.id}`, ic: 'calendar', t: `Geef je aanwezigheid door voor de training van ${dShort(tr.datum)}`, href: 'agenda', d: c.D.vandaag });
-  if (next?.rijders.includes(c.meKey)) out.push({ id: `rit-${next.id}`, ic: 'car', t: `Je bent aan de beurt om te rijden: ${dShort(next.datum)} naar ${teamShort(next.tegenstander)}`, href: 'agenda', d: c.D.vandaag });
+  const next = S.nextMatch(c.D), now = Date.now(), soon = (a) => !a.afgelast && a.start > now && a.start - now <= 864e5;
+  for (const w of c.D.wedstrijden.filter((x) => x.status !== 'gespeeld' && !x.afgelast && x.start > now && x.rijders.includes(c.meKey)))
+    out.push({ id: `rit-${w.id}`, ic: 'car', t: `Jij rijdt: ${dShort(w.datum)} naar ${teamShort(w.tegenstander)}`, href: `wedstrijd/${w.id}`, d: w.datum });
+  // 24 uur van tevoren: de wedstrijd komt eraan, en per activiteit (ook wedstrijden) je aanwezigheid als je nog niet reageerde.
+  for (const w of c.D.wedstrijden.filter((x) => x.status !== 'gespeeld' && soon(x)))
+    out.push({ id: `wed-${w.id}`, ic: 'ball', t: `De wedstrijd ${w.odcThuis ? 'thuis' : 'uit'} tegen ${teamShort(w.tegenstander)} komt eraan${w.tijd ? `: aftrap ${w.tijd}` : ''}`, href: `wedstrijd/${w.id}`, d: w.datum });
+  for (const a of S.agenda(c.D).filter((x) => soon(x) && !myReaction(c, x)))
+    out.push({ id: `aanw-${a.id}`, ic: 'calendar', t: `Geef je aanwezigheid door: ${a.soort === 'wedstrijd' ? `wedstrijd tegen ${teamShort(a.wedstrijd.tegenstander)}` : a.titel} (${dShort(a.datum)}${a.tijd ? ` ${a.tijd}` : ''})`, href: actHref(a), d: a.datum });
   if (next?.gepubliceerd) out.push({ id: `ops-${next.id}`, ic: 'field', t: `De opstelling tegen ${teamShort(next.tegenstander)} is gepubliceerd`, href: 'wedstrijden', d: c.D.vandaag });
-  for (const p of openPolls(c).filter((x) => x.deadline && x.stemmen[c.meKey] === undefined)) out.push({ id: `poll-${p.id}`, ic: 'poll', t: `Nieuwe poll: ${p.vraag}`, href: 'polls', d: c.today });
+  for (const p of openPolls(c).filter((x) => x.deadline && x.stemmen[c.meKey] === undefined)) out.push({ id: `poll-${p.id}`, ic: 'poll', t: `Nieuwe poll, vul hem in: ${p.vraag}`, href: 'polls', d: c.today });
   for (const w of S.played(c.D).filter((x) => x.motm.sluit > Date.now() && !x.motm.keuze)) out.push({ id: `motm-stem-${w.id}`, ic: 'star', t: `Stem voor de Man of the Match tegen ${teamShort(w.tegenstander)}`, href: `wedstrijd/${w.id}/stemming`, d: w.datum });
   const mw = S.played(c.D).filter((x) => x.motm.winnaars.length).at(-1);
   if (mw) out.push({ id: `motm-${mw.id}`, ic: 'star', t: `Man of the Match tegen ${teamShort(mw.tegenstander)}: ${mw.motm.winnaars.map((k) => nm(c, k)).join(' en ')}`, href: `wedstrijd/${mw.id}/stemming`, d: mw.motm.sluitDatum });

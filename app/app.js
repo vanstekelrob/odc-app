@@ -167,7 +167,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -193,6 +193,7 @@ async function loadCore() {
     sb.from('lineup_concepts').select('wedstrijd_id,member_id,periodes,gasten,updated_at').then(must),
     sb.rpc('motm_stand').then(must),
     sb.from('motm_votes').select('wedstrijd_id,keuze').then(must), // RLS: alleen je eigen stem
+    sb.from('match_drivers').select('wedstrijd_id,member_id').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -209,6 +210,7 @@ async function loadCore() {
   applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
   applyMotm(motmRounds, motmMine);
+  applyDrivers(drivers);
   applyFines(fineTypes, fines);
   applyPolls(polls, pollVotes, pollCounts);
   await loadPhotos();
@@ -562,6 +564,7 @@ const LOG_TEXT = {
   boete_verwijderd: (a, t, d) => `${a} verwijderde de boete ${d.boete} (${euro2(Number(d.bedrag))}) van ${t}`,
   kratje_min: (a, t) => `${a} haalde een kratje van ${t} weg`,
   don_carlo: (a, _t, d) => `${a} via Don Carlo (${DC_LABEL[d.actie] ?? d.actie}): "${d.zin}"`,
+  rijders: (a, _t, d) => `${a} koos ${d.aantal} rijder(s) voor de wedstrijd ${wNaam(d.wedstrijd)}`,
   uitslag_gewist: (a, _t, d) => `${a} wiste de uitslag van de wedstrijd ${wNaam(d.wedstrijd)}`,
   uitslag: (a, _t, d) => `${a} vulde de uitslag in van de wedstrijd ${wNaam(d.wedstrijd)}: ${d.voor}-${d.tegen} (ODC eerst)`,
   correctie: (a, t, d) => `${a} corrigeerde de ${{ goals: 'goals', assists: 'assists', geel: 'gele kaarten', rood: 'rode kaarten' }[d.soort] ?? d.soort} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
@@ -737,6 +740,7 @@ const ACTIONS = {
   },
   'card-add': (el) => el.closest('form').querySelector('[data-cards]').insertAdjacentHTML('beforeend', cardRow(ctx())),
   'card-del': (el) => el.closest('.card-row').remove(),
+  'drivers-open': (el) => openDriversSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   'result-open': (el) => openResultSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   // ── Agenda (spelercoach en coach) ──
   'act-new': () => openActivitySheet(null),
@@ -953,7 +957,7 @@ const ACTIONS = {
 };
 
 // Een wedstrijd uit de database in de vorm die de pagina's kennen. Uitslag, doelpunten en kaarten komen er in applyCratesAndResults bij.
-// shortcut: wissels en rijders hebben nog geen tabel; die blijven leeg tot ze gebouwd worden.
+// shortcut: wissels hebben nog geen tabel; die blijven leeg tot ze gebouwd worden. Rijders komen er in applyDrivers bij.
 function toMatch(r) {
   const odc = state.demo.odc, tijd = r.tijd?.slice(0, 5) ?? null;
   return { id: r.id, datum: r.datum, tijd, start: new Date(`${r.datum}T${tijd ?? '23:59'}`).getTime(), tegenstander: r.tegenstander,
@@ -1023,6 +1027,15 @@ function applyMotm(rounds, mine) {
   }
 }
 
+// Rijschema: wie rijdt per uitwedstrijd.
+function applyDrivers(rows) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  for (const r of rows) {
+    const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id), k = key.get(r.member_id);
+    if (w && k) w.rijders.push(k);
+  }
+}
+
 // Boetelijst en boetes uit de database (de pot begint bij 0).
 function applyFines(types, fines) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
@@ -1041,6 +1054,31 @@ function applyPolls(polls, votes, counts) {
     stemmen: Object.fromEntries(votes.filter((v) => v.poll_id === p.id && key.has(v.member_id)).map((v) => [key.get(v.member_id), v.optie])),
     tellingen: p.opties.map((_, i) => counts.find((x) => x.poll_id === p.id && x.optie === i)?.n ?? 0),
   }));
+}
+
+function openDriversSheet(w) {
+  if (!w) return;
+  const list = state.members.filter((m) => !m.archived_at && !m.is_hidden && m.role !== 'gast');
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>Rijders kiezen</h2><div class="muted small">${esc(dShort(w.datum))} naar ${esc(w.tegenstander)} · hoogstens 6. Wie rijdt krijgt een melding.</div></div></div>
+    <form data-form="drivers" data-id="${esc(w.id)}" novalidate>
+      ${list.map((m) => `<label class="check"><input type="checkbox" name="m" value="${m.id}"${w.rijders.includes(keyOfMember(m)) ? ' checked' : ''}>${esc(fullName(m))}</label>`).join('')}
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">Opslaan</button>
+    </form>
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+
+async function saveDrivers(form) {
+  const ids = new FormData(form).getAll('m').map(String);
+  if (ids.length > 6) return formError(form, 'Kies hoogstens 6 rijders.');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => {
+    must(await sb.rpc('set_match_drivers', { p_wedstrijd: form.dataset.id, p_members: ids })); return true;
+  });
+  if (!ok) return;
+  sheet.close(); await busy(null, refresh); toast('Rijders opgeslagen');
 }
 
 function openPollSheet() {
@@ -1549,6 +1587,7 @@ async function onSubmit(e) {
   if (kind === 'toep-join') return toepJoin(form.naam.value);
   if (kind === 'toep-add') { if (toepAddName(form.naam.value)) document.getElementById('toep-naam')?.focus(); return; }
   if (kind === 'poll') return savePoll(form);
+  if (kind === 'drivers') return saveDrivers(form);
   if (kind === 'season') return saveSeason(form);
 }
 
