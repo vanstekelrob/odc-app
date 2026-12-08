@@ -589,7 +589,7 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 /* Don Carlo: ronde knop midden in de kopbalk, altijd zichtbaar */
 .top { position: sticky; }
 .top .dc-btn { position: absolute; left: 50%; top: calc(4px + var(--safe-t)); transform: translateX(-50%); display: grid; justify-items: center; gap: 1px; text-decoration: none; color: var(--text); }
-.top .dc-btn img { width: 44px; height: 44px; border-radius: 50%; box-shadow: 0 0 0 2px var(--red, #E30613), 0 2px 6px rgba(0,0,0,.18); }
+.top .dc-btn img { width: 44px; height: 44px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 2px var(--red, #E30613), 0 2px 6px rgba(0,0,0,.18); }
 .top .dc-btn span { font-size: .625rem; font-weight: 700; line-height: 1.05; text-align: center; white-space: nowrap; }
 .top .dc-btn[aria-current] img { box-shadow: 0 0 0 3px var(--blue), 0 2px 6px rgba(0,0,0,.18); }
 .top { min-height: calc(72px + var(--safe-t)); }
