@@ -470,6 +470,27 @@ await fails(user(B, `select league_match_delete($1)`, [lA]), /niet gevonden/);
 assert.deepEqual((await db.query(`select action from audit_log where action like 'competitie%' order by id`)).rows.map((r) => r.action),
   ['competitie_nieuw', 'competitie_gewijzigd', 'competitie_weg'], 'logboek overige resultaten');
 
+// ── Don Carlo: daglimiet, logboek, uitslag wissen ──
+await fails(user(C, `select don_carlo_tick()`), /alleen voor spelercoach/);
+await fails(user(C, `select don_carlo_log('boete', 'x')`), /alleen voor spelercoach/);
+assert.equal((await user(B, `select don_carlo_tick() n`))[0].n, 39, 'eerste vraag: nog 39');
+await db.query(`insert into don_carlo_calls (member_id) select $1 from generate_series(1, 39)`, [mB]);
+await fails(user(B, `select don_carlo_tick()`), /40 vragen per 24 uur/);
+await db.query(`update don_carlo_calls set created_at = now() - interval '25 hours' where member_id = $1`, [mB]);
+assert.equal((await user(B, `select don_carlo_tick() n`))[0].n, 39, 'na 24 uur weer ruimte');
+await fails(user(B, `select * from don_carlo_calls`), /permission denied/);
+await fails(user(B, `select don_carlo_log('drop table', 'x')`), /onbekende actie/);
+await user(B, `select don_carlo_log('boete', $1)`, ['Jorn bal over het hek ' + 'x'.repeat(400)]);
+const dc = (await db.query(`select details from audit_log where action = 'don_carlo' order by id desc limit 1`)).rows[0].details;
+assert.equal(dc.actie, 'boete'); assert.equal(dc.zin.length, 300, 'zin ingekort');
+await user(B, `select set_match_result('w3', 1, 0, $1, $2)`, [goals([{ door: mC, assist: null }]), JSON.stringify([{ speler: mC, kleur: 'geel' }])]);
+assert.equal((await db.query(`select count(*)::int n from fines where wedstrijd_id = 'w3'`)).rows[0].n, 1, 'kaartboete');
+await fails(user(C, `select clear_match_result('w3')`), /alleen voor spelercoach/);
+await user(B, `select clear_match_result('w3')`);
+for (const t of ['match_results', 'match_goals', 'match_cards', 'fines'])
+  assert.equal((await db.query(`select count(*)::int n from ${t} where wedstrijd_id = 'w3'`)).rows[0].n, 0, `gewist: ${t}`);
+await fails(user(B, `select clear_match_result('w3')`), /geen uitslag/);
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);

@@ -125,10 +125,10 @@ main { padding: 16px 16px calc(var(--nav-h) + var(--safe-b) + 24px); max-width: 
 form { display: grid; gap: 14px; }
 label { display: grid; gap: 6px; font-weight: 600; font-size: .9375rem; }
 label .hint { font-weight: 400; color: var(--muted); font-size: .8125rem; }
-input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="time"], input[type="number"], select {
+input[type="text"], input[type="password"], input[type="search"], input[type="date"], input[type="time"], input[type="number"], select, textarea {
   width: 100%; min-height: 48px; padding: 10px 14px; border: 1px solid #CBD5E1; border-radius: 12px; background: #fff;
 }
-input:focus, select:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-soft); }
+input:focus, select:focus, textarea:focus { border-color: var(--blue); outline: none; box-shadow: 0 0 0 3px var(--blue-soft); }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .check { display: flex; align-items: center; gap: 10px; font-weight: 600; min-height: var(--tap); }
 .check input { width: 22px; height: 22px; accent-color: var(--blue); }
@@ -581,3 +581,8 @@ button.btn-opt:focus-visible { outline: 3px solid var(--blue); outline-offset: 2
 .btn.toep-toep:disabled { opacity: .5; }
 .toep-cta { display: block; font-size: 1.25rem; color: var(--red); }
 .gast-namen { display: grid; gap: 10px; }
+textarea { font: inherit; resize: vertical; min-height: 96px; }
+.dc-ask { display: grid; gap: 12px; }
+.dc-note { display: flex; gap: 10px; align-items: flex-start; margin-top: 10px; padding: 10px 12px; border-radius: 12px; background: var(--blue-soft); color: var(--text); }
+.dc-note svg { flex: none; width: 20px; height: 20px; margin-top: 2px; }
+.dc-note p { margin-top: 4px; }

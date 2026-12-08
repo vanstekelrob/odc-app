@@ -1,8 +1,11 @@
 project_id = "odc-app"
 
-# Beide functies controleren zelf wie er belt (signup: teamcode; admin-user: inlogtoken + adminrecht).
+# De functies controleren zelf wie er belt (signup: teamcode; admin-user: inlogtoken + adminrecht; don-carlo: inlogtoken + rol via don_carlo_tick).
 [functions.signup]
 verify_jwt = false
 
 [functions.admin-user]
+verify_jwt = false
+
+[functions.don-carlo]
 verify_jwt = false
