@@ -870,8 +870,9 @@ export function notifications(c) {
   const out = [];
   if (needsPositions(c)) out.push({ id: 'posities', ic: 'field', t: 'Kies je 1e en 2e positie in je profiel', href: 'profiel', d: c.today });
   const next = S.nextMatch(c.D), now = Date.now(), soon = (a) => !a.afgelast && a.start > now && a.start - now <= 864e5;
-  for (const w of c.D.wedstrijden.filter((x) => x.status !== 'gespeeld' && !x.afgelast && x.start > now && x.rijders.includes(c.meKey)))
-    out.push({ id: `rit-${w.id}`, ic: 'car', t: `Jij rijdt: ${dShort(w.datum)} naar ${teamShort(w.tegenstander)}`, href: `wedstrijd/${w.id}`, d: w.datum });
+  // Rijden: vanaf 24 uur voor de aftrap tot na de wedstrijd (uitslag ingevuld of 3 uur na de aftrap). Het hele schema staat bij Rijschema.
+  for (const w of c.D.wedstrijden.filter((x) => x.status !== 'gespeeld' && !x.afgelast && x.rijders.includes(c.meKey) && now >= x.start - 864e5 && now < x.start + 3 * 36e5))
+    out.push({ id: `rit-${w.id}`, ic: 'car', t: `Je moet rijden naar ${teamShort(w.tegenstander)}: ${dShort(w.datum)}${w.tijd ? `, aftrap ${w.tijd}` : ''}`, href: `wedstrijd/${w.id}`, d: w.datum });
   // 24 uur van tevoren: de wedstrijd komt eraan, en per activiteit (ook wedstrijden) je aanwezigheid als je nog niet reageerde.
   for (const w of c.D.wedstrijden.filter((x) => x.status !== 'gespeeld' && soon(x)))
     out.push({ id: `wed-${w.id}`, ic: 'ball', t: `De wedstrijd ${w.odcThuis ? 'thuis' : 'uit'} tegen ${teamShort(w.tegenstander)} komt eraan${w.tijd ? `: aftrap ${w.tijd}` : ''}`, href: `wedstrijd/${w.id}`, d: w.datum });
