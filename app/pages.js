@@ -839,20 +839,17 @@ export const WIDGETS = {
     render: (c) => listRows(S.played(c.D).slice(-8).reverse().map((w) => `<li><span class="grow ell">${esc(teamShort(w.tegenstander))}</span><b class="num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</b>${formChips([S.result(w)])}</li>`)) },
   vorm: { title: 'Vorm', hub: 'wedstrijden', sizes: ['klein'], desc: 'De laatste vijf uitslagen (W, G, V)',
     render: (c) => mini('Vorm', `<span class="vorm">${S.record(c.D).vorm.slice(-5).map((x) => `<i class="${x}">${x}</i>`).join('')}</span>`) },
-  // Twee keuzes (Rob 2026-12-08): de definitieve opstelling van de coaches voor de volgende wedstrijd, of je eigen opgeslagen opstelling.
-  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot', 'hoog'], desc: 'Wedstrijdopstelling van de coaches of je eigen opstelling (hoog: met foto of initialen)',
-    keuze: (c) => [['homeLu', c.ui.homeLu === 'eigen' ? 'eigen' : 'wedstrijd'], [['wedstrijd', 'Wedstrijd'], ['eigen', 'Eigen']]],
-    href: (c) => { const w = S.nextMatch(c.D); return c.ui.homeLu === 'eigen' ? 'opstelling' : w ? `wedstrijd/${w.id}/opstelling` : 'wedstrijden'; },
+  // Twee onderwerpen onder het pijltje (Rob 2026-12-08): de definitieve opstelling van de coaches, of je eigen opgeslagen opstelling.
+  opstelling: { title: 'Opstelling wedstrijd', hub: 'wedstrijden', sizes: ['groot', 'hoog'], desc: 'De definitieve opstelling van de coaches voor de volgende wedstrijd',
+    href: (c) => { const w = S.nextMatch(c.D); return w ? `wedstrijd/${w.id}/opstelling` : 'wedstrijden'; },
     render: (c, size) => {
-      const opt = size === 'hoog' ? { tiny: true } : { small: true };
-      if (c.ui.homeLu === 'eigen') {
-        return c.lu.mine ? `<p class="m0 small muted">Jouw eigen opstelling</p>${pitch(c, S.periodAt(c.lu.mine, 0), { ...opt, gn: c.lu.mineGasten ?? {} })}`
-          : '<span class="w-empty">Je hebt nog geen eigen opstelling opgeslagen.</span>';
-      }
       const w = S.nextMatch(c.D);
-      return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, { ...opt, gn: c.lu.team[w.id]?.gasten ?? {} })}`
+      return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, { ...(size === 'hoog' ? { tiny: true } : { small: true }), gn: c.lu.team[w.id]?.gasten ?? {} })}`
         : `<span class="w-empty">${w ? 'De coaches hebben de opstelling nog niet definitief gemaakt.' : 'Geen volgende wedstrijd.'}</span>`;
     } },
+  opstelling_eigen: { title: 'Eigen opstelling', hub: 'wedstrijden', href: 'opstelling', sizes: ['groot', 'hoog'], desc: 'Je eigen opgeslagen opstelling',
+    render: (c, size) => (c.lu.mine ? pitch(c, S.periodAt(c.lu.mine, 0), { ...(size === 'hoog' ? { tiny: true } : { small: true }), gn: c.lu.mineGasten ?? {} })
+      : '<span class="w-empty">Je hebt nog geen eigen opstelling opgeslagen.</span>') },
   competitie: { title: 'Competitiestand', hub: 'statistieken', sizes: ['groot', 'hoog', 'klein'], desc: 'De stand; ODC gemarkeerd',
     render: (c, size) => { const st = S.standings(c.D), odc = st.find((t) => t.team === c.D.odc), bij = S.standDate(c.D);
       if (size === 'klein') return mini('Stand', `${odc.pos}e`, `${odc.p} punten`);
@@ -943,12 +940,6 @@ function widget(c, key, i, home) {
   const head = size === 'klein' ? '' : `<span class="w-h">${esc(w.title)}</span>`;
   const href = typeof w.href === 'function' ? w.href(c) : w.href ?? w.hub;
   const pick = widgetMenu(c, i, home);
-  if (w.keuze) { // keuzeknoppen kunnen niet in de link: kop en knoppen erboven, de inhoud is de link
-    const [[k, cur], opts] = w.keuze(c);
-    const sw = `<div class="w-sw" role="group" aria-label="${esc(w.title)}">${opts.map(([v, l]) => `<button aria-pressed="${cur === v}" data-action="ui" data-k="${k}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
-    return `<div class="w w-${size} w-col">${head}${sw}
-      <a class="w-link" href="#/${href}"><div class="w-b">${inner}</div></a>${pick}</div>`;
-  }
   return `<div class="w w-${size}${w.red ? ' red' : ''}">
     ${w.hub ? `<a class="w-link" href="#/${href}">` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
 }
