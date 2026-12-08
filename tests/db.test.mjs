@@ -516,6 +516,22 @@ await db.query(`update members set must_change_password = true where id = $1`, [
 await user(C, `select password_changed()`);
 assert.equal((await db.query(`select must_change_password m from members where id = $1`, [mC])).rows[0].m, false);
 
+// ── Nieuw seizoen: alleen admin, met bevestiging; alles van het seizoen weg, accounts en boetelijst blijven ──
+const telSeizoen = async () => (await db.query(`select (select count(*) from fines) + (select count(*) from matches) + (select count(*) from league_matches)
+  + (select count(*) from match_results) + (select count(*) from activities) + (select count(*) from polls) + (select count(*) from crates)
+  + (select count(*) from stat_corrections) + (select count(*) from attendance) n`)).rows[0].n;
+assert.ok(Number(await telSeizoen()) > 0, 'er staat seizoensdata in');
+const ledenVoor = (await db.query(`select count(*)::int n from members`)).rows[0].n;
+await fails(user(C, `select season_reset('nieuw seizoen')`), /alleen voor admins/);
+await fails(user(A, `select season_reset('ja')`), /typ "nieuw seizoen"/);
+await fails(user(X, `select season_reset('nieuw seizoen')`), /alleen voor admins/);
+const rs = (await user(A, `select season_reset(' Nieuw Seizoen ') r`))[0].r;
+assert.ok(rs.boetes > 0, 'telt wat er weg ging');
+assert.equal(Number(await telSeizoen()), 0, 'alles van het seizoen is weg');
+assert.equal((await db.query(`select count(*)::int n from members`)).rows[0].n, ledenVoor, 'leden blijven');
+assert.equal((await db.query(`select count(*)::int n from fine_types`)).rows[0].n > 0, true, 'boetelijst blijft');
+assert.equal((await db.query(`select count(*)::int n from audit_log where action = 'nieuw_seizoen'`)).rows[0].n, 1, 'in het logboek');
+
 // ── Account weg = lid weg (definitief verwijderen) ──
 await db.query(`delete from auth.users where id = $1`, [C]);
 assert.equal((await db.query(`select count(*)::int n from members where id = $1`, [mC])).rows[0].n, 0);

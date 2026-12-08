@@ -231,6 +231,11 @@ label.search { margin-bottom: 10px; }
   text-decoration: none; white-space: nowrap; border-bottom: 3px solid transparent;
 }
 .subnav a[aria-current="page"] { color: var(--text); border-bottom-color: var(--red); }
+/* demo: "komt eraan" lichtgrijs en niet klikbaar */
+.subnav .soon { flex: none; padding: 12px 10px 9px; font-size: .875rem; font-weight: 600; color: #b8c0ca; white-space: nowrap; cursor: default; }
+.subnav small, .demo-tag { font-size: .6875rem; font-weight: 600; }
+.demo-tag { color: var(--red); }
+.panel.soon { opacity: .5; filter: grayscale(1); cursor: default; }
 .pg { padding-top: 14px; }
 
 /* Panelen op een hub: het hele paneel is één link naar de eindpagina. */

@@ -534,6 +534,7 @@ const DC_LABEL = { boete: 'boete', uitslag_overig: 'overige uitslag', wedstrijd_
 const wNaam = (id) => { const w = state.demo.wedstrijden.find((x) => x.id === id); return w ? `tegen ${w.tegenstander} (${w.datum})` : id; };
 const LOG_TEXT = {
   aanmelding: (a, t) => `${t} heeft een account gemaakt`,
+  nieuw_seizoen: (a) => `${a} startte een nieuw seizoen: alles naar 0`,
   rol: (a, t, d) => `${a} zette ${t} van ${ROLE_LABEL[d.van] ?? d.van} naar ${ROLE_LABEL[d.naar] ?? d.naar}`,
   admin_aan: (a, t) => `${a} gaf ${t} adminrecht`,
   admin_uit: (a, t) => `${a} nam ${t} het adminrecht af`,
@@ -585,9 +586,32 @@ async function loadLog() {
     : '<div class="card empty"><p>Nog niets gelogd.</p></div>';
 }
 
+// Nieuw seizoen (Rob 2026-12-08): alles van het seizoen naar 0, geen export. Alleen admins; bevestigen door "nieuw seizoen" te typen.
 function viewNewSeason() {
+  const li = (l) => `<ul class="dc-list">${l.map((t) => `<li>${t}</li>`).join('')}</ul>`;
   return `${pageHead('Nieuw seizoen', 'Beheer')}
-    <div class="card empty">${icon('refresh')}<p>Deze knop wordt later gebouwd (concept §10): eerst een Excel met alles van het seizoen, daarna alles terug naar 0.</p></div>`;
+    <div class="card"><b class="red">Let op: dit kan niet ongedaan worden gemaakt</b>
+      <p class="small">Alles van dit seizoen gaat definitief weg, voor het hele team:</p>
+      ${li(['Uitslagen, doelpunten, assists, kaarten en handmatige correcties (statistieken naar 0)', 'Alle boetes (de pot naar €0) en de kratjesstand',
+        'Het programma: alle wedstrijden van ODC, de overige resultaten (stand) en de opstellingen van de wedstrijdkaart', 'De agenda (trainingen en activiteiten), aanwezigheid en polls'])}
+      <p class="small">Dit blijft staan:</p>
+      ${li(['Alle accounts, rollen en admins, en de teamcode', 'De boetelijst', "Profielfoto's, posities, eigen opstellingen en ieders homepage", 'Het logboek (met een regel "nieuw seizoen")'])}
+    </div>
+    <form class="card" data-form="season" novalidate>
+      <label>Typ <b>nieuw seizoen</b> om te bevestigen<input type="text" name="bevestig" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <p class="error" data-error hidden></p>
+      <button class="btn danger block" type="submit">${icon('refresh')}Alles naar 0 en nieuw seizoen starten</button>
+    </form>`;
+}
+async function saveSeason(form) {
+  const v = String(new FormData(form).get('bevestig') ?? '').trim();
+  if (v.toLowerCase() !== 'nieuw seizoen') return formError(form, 'Typ precies: nieuw seizoen');
+  if (!confirm('Laatste controle: alles van dit seizoen definitief weghalen?')) return;
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('season_reset', { p_bevestig: v })); return true; });
+  if (!ok) return;
+  await busy(null, refresh);
+  location.hash = '#/'; toast('Nieuw seizoen gestart: alles staat op 0');
 }
 
 // ───────── Acties ─────────
@@ -1417,6 +1441,7 @@ async function onSubmit(e) {
   if (kind === 'toep-join') return toepJoin(form.naam.value);
   if (kind === 'toep-add') { if (toepAddName(form.naam.value)) document.getElementById('toep-naam')?.focus(); return; }
   if (kind === 'poll') return savePoll(form);
+  if (kind === 'season') return saveSeason(form);
 }
 
 async function login(form) {

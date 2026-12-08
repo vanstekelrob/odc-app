@@ -11,6 +11,8 @@ import * as T from './toep.js';
 import { FINE_ROLES } from './doncarlo.js';
 
 // ───────── Secties en hun pagina's (de subnavigatie bovenaan, zoals in FM) ─────────
+// Demo (Rob 2026-12-08): iedereen ziet lichtgrijs "komt eraan" (niet klikbaar); alleen admins kunnen erin om te zien hoe het ervoor staat.
+const DEMO = { demo: true };
 export const SECTIONS = {
   wedstrijden: { title: 'Wedstrijden', icon: 'ball', nav: 'wedstrijden', desc: 'Programma, uitslagen, wedstrijdkaart en opstelling',
     pages: [['wedstrijden', 'Overzicht'], ['wedstrijden/programma', 'Programma'], ['opstelling', 'Opstelling']] },
@@ -21,7 +23,7 @@ export const SECTIONS = {
   team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf en spelerskaarten',
     pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
   kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes en toepen',
-    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['toepen', 'Toepen']] },
+    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['toepen', 'Toepen'], ['darts', 'Darts', DEMO]] },
   polls: { title: 'Polls', icon: 'news', nav: 'meer', desc: 'Stemmen over teamzaken',
     pages: [['polls', 'Polls']] },
 };
@@ -72,8 +74,9 @@ function page(c, { sec, active, title, back = null, kicker, band = '', body, bar
   // bare: zonder sectiekop en tabbladen (toepen tijdens een potje: meer ruimte voor spelers)
   if (bare) return `<h1 class="sr-only">${esc(title)}</h1><div class="pg">${body}</div>`;
   const s = SECTIONS[sec];
-  const sub = s?.pages.length > 1 ? `<nav class="subnav" aria-label="${esc(s.title)}">${s.pages.filter(([href]) => href !== hide).map(([href, label]) =>
-    `<a href="#/${href}"${href === active ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('')}</nav>` : '';
+  const sub = s?.pages.length > 1 ? `<nav class="subnav" aria-label="${esc(s.title)}">${s.pages.filter(([href]) => href !== hide).map(([href, label, o]) =>
+    (o?.demo && !c.isAdmin ? `<span class="soon" aria-disabled="true">${esc(label)} <small>komt eraan</small></span>`
+      : `<a href="#/${href}"${href === active ? ' aria-current="page"' : ''}>${esc(label)}${o?.demo ? ' <small class="demo-tag">demo</small>' : ''}</a>`)).join('')}</nav>` : '';
   return `<header class="sec">
       <div class="sec-row">${back ? `<a class="back" href="#/${back}" aria-label="Terug">${icon('back')}</a>` : `<span class="sec-ic">${icon(s?.icon ?? 'home')}</span>`}
         <div class="grow"><span class="kicker">${esc(kicker ?? (s && s.title !== title ? s.title : 'ODC O23-3'))}</span><h1>${esc(title)}</h1></div></div>${band}
@@ -81,6 +84,9 @@ function page(c, { sec, active, title, back = null, kicker, band = '', body, bar
 }
 
 // Paneel op een hub: kop met titel en "Alles ›", het hele paneel is één link.
+// Demo-paneel: grijs en niet klikbaar met "komt eraan"; admins kunnen erin.
+const demoPanel = (c, { href, title, body, soon }) => (c.isAdmin ? panel({ href, title, more: 'Demo', body })
+  : `<div class="panel soon" aria-disabled="true"><div class="panel-h"><span>${esc(title)}</span><span class="more">Komt eraan</span></div><div class="panel-b"><p class="m0 small">${esc(soon)}</p></div></div>`);
 const panel = ({ href, title, red, wide, body, more = 'Bekijk' }) =>
   `<a class="panel${red ? ' red' : ''}${wide ? ' wide' : ''}" href="#/${href}">
     <div class="panel-h"><span>${esc(title)}</span><span class="more">${esc(more)}${icon('chevron')}</span></div>
@@ -606,6 +612,7 @@ function hubKantine(c) {
     panel({ href: 'toepen', title: 'Toepen', more: tp ? 'Verder spelen' : 'Starten', body: tp
       ? `<b>${tp.klaar ? (tp.winnaar ? `${esc(tp.winnaar)} won het potje` : 'Potje klaar') : 'Er loopt een potje'}</b><p class="m0 small muted">${plural(tp.spelers.length, 'speler', 'spelers')} · ${T.actief(tp).length} nog in</p>`
       : '<b class="toep-cta">Begin een potje!</b>' }),
+    demoPanel(c, { href: 'darts', title: 'Darts', soon: 'Dartcounter', body: '<p class="m0 small">Dartcounter: alleen admins zien dit demoscherm.</p>' }),
     panel({ href: 'boetepot', title: 'Laatste boetes', red: true, more: 'Stand', body: last.length ? `<div class="list flat">${last.map((b) => `<div class="row static">${av(c, b.speler)}<span class="grow"><span class="name">${esc(sn(c, b.speler))}</span><span class="muted small">${esc(b.naam)} · ${esc(dShort(b.datum))}</span></span><b class="num">${euro(b.bedrag)}</b></div>`).join('')}</div>` : '<p class="muted m0">Nog geen boetes.</p>' }),
   ];
   return page(c, { sec: 'kantine', active: 'kantine', title: 'Kantine', body: `<div class="panels">${p.join('')}</div>` });
@@ -666,6 +673,14 @@ function pageKratjes(c) {
 }
 
 // ═════════ TOEPEN ═════════
+// Darts: demoscherm (alleen admins). De teller zelf wordt later gebouwd.
+function pageDarts(c) {
+  const body = `<div class="card dc-info"><b>Demo: alleen admins zien dit</b>
+      <p class="small m0">Voor de rest van het team staat Darts lichtgrijs met "komt eraan" en is het niet te openen.</p></div>
+    ${empty('Dartcounter: nog niet gebouwd. Hier komt hij.', 'target')}`;
+  return page(c, { sec: 'kantine', active: 'darts', title: 'Darts', back: 'kantine', body });
+}
+
 // Scorebord aan de kaarttafel (specificatie Rob 2026-12-07); staat alleen op dit toestel (c.toep, localStorage).
 const LIMIET_LABEL = (n) => (n ? String(n) : 'Geen');
 const turven = (n) => (n ? `<span class="turf" aria-hidden="true">${'<s>||||</s> '.repeat(Math.floor(n / 5))}${'|'.repeat(n % 5)}</span>` : '');
@@ -995,6 +1010,7 @@ export function sectionRoute(c, r) {
     case 'boetepot': return one(pageBoetepot(c, b ?? ''));
     case 'kratjes': return one(pageKratjes(c));
     case 'toepen': return one(pageToepen(c, b ?? ''));
+    case 'darts': return c.isAdmin ? one(pageDarts(c)) : { redirect: '#/kantine' }; // demo
     case 'nieuws': return { redirect: '#/polls' }; // oude links en bladwijzers
     case 'polls': return one(pagePolls(c));
     case 'meldingen': return { html: pageMeldingen(c), nav: 'meer' };
