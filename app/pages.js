@@ -225,7 +225,7 @@ function matchCard(c, id, tab = '') {
       ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min == null ? '' : `${g.min}'`}</span>${icon('ball')}
           <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist ? `<span class="muted small">assist ${esc(nm(c, g.assist))}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
         ${w.kaarten?.length ? `${h2('Kaarten')}<div class="list">${w.kaarten.map((k) => `<div class="row static">${cardChip(k.kleur)}<span class="grow name">${esc(name(k.speler))}</span><span class="muted small">${k.kleur === 'geel' ? 'Geel' : 'Rood'}</span></div>`).join('')}</div>` : ''}
-        ${w.motm.winnaars.length ? h2('Man of the Match') : ''}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}</span><span class="muted small">${plural(w.motm.stemmen[k], 'stem', 'stemmen')}</span></span>${icon('star')}</div>`).join('')}</div>` : ''}
+        ${w.motm.winnaars.length ? h2('Man of the Match') : ''}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${editBar(c, `${w.datum <= c.today && !w.afgelast ? `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>` : ''}
         ${w.start ? `<button class="btn ghost sm" data-action="match-edit" data-id="${w.id}">${icon('edit')}Wijzigen of verplaatsen</button>
@@ -241,15 +241,18 @@ function matchCard(c, id, tab = '') {
             : `<div class="row static"><span class="min num">${e.min}'</span>${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`)).join('')}</div>
         ${w.goals.some((g) => g.min == null) ? '<p class="muted small">Doelpunten zonder minuut staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}`;
   } else if (tab === 'stemming') {
-    if (!gespeeld) body = empty('Stemmen kan na de wedstrijd, 48 uur lang. Je mag ook op jezelf stemmen.', 'star');
-    else {
-      const votes = Object.entries(w.motm.stemmen).sort((a, b) => b[1] - a[1]);
-      const tot = votes.reduce((n, [, v]) => n + v, 0), top = votes[0]?.[1] ?? 1;
-      body = `<p class="muted small">Gesloten 48 uur na de wedstrijd · ${plural(tot, 'stem', 'stemmen')}</p>
-        <div class="list">${votes.map(([k, v]) => `<div class="row static">${av(c, k)}<span class="grow"><span class="name">${esc(nm(c, k))}${w.motm.winnaars.includes(k) ? ` ${badge('red', 'MotM')}` : ''}</span>
-          <progress class="bar${w.motm.winnaars.includes(k) ? ' red' : ''}" max="${top}" value="${v}"></progress></span><b class="num">${v}</b></div>`).join('')}</div>
-        <p class="muted small">Kandidaten: wie die wedstrijd speelde. Coaches stemmen mee, maar zijn niet kiesbaar. Bij gelijke stemmen zijn er meer winnaars.</p>`;
-    }
+    const m = w.motm, open = m.sluit > Date.now();
+    if (!gespeeld) body = empty('Stemmen opent als de uitslag is ingevuld en duurt 48 uur.', 'star');
+    else if (!m.sluit) body = empty('Voor deze wedstrijd is er geen stemming.', 'star');
+    else if (!open && !m.vast) body = empty('Het stemmen is gesloten. Open de app opnieuw om te zien wie Man of the Match is.', 'star');
+    else if (!open) body = m.winnaars.length ? `${h2('Man of the Match')}<div class="list">${m.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${icon('star')}</div>`).join('')}</div>`
+      : empty('Er is niet gestemd.', 'star');
+    else if (m.keuze && c.motmEdit !== w.id) body = `<div class="card">${h2('Je hebt gekozen voor')}<div class="list"><div class="row static">${av(c, m.keuze)}<span class="grow name">${esc(nm(c, m.keuze))}</span>${icon('star')}</div></div>
+        <button class="btn ghost block" data-action="motm-change" data-id="${w.id}">Keuze wijzigen</button></div>
+      <p class="muted small">Stemmen kan tot ${esc(dShort(m.sluitDatum))} ${esc(m.sluitTijd)}. Daarna hoort iedereen wie het is geworden.</p>`;
+    else body = `<p class="muted small">Kies de Man of the Match. Stemmen kan tot ${esc(dShort(m.sluitDatum))} ${esc(m.sluitTijd)}; niemand ziet tussenstanden.</p>
+      <div class="list">${players(c).map((p) => `<button class="row" data-action="motm-vote" data-id="${w.id}" data-m="${p.id}">${c.avatar(p, 'sm')}<span class="grow name">${esc(fullName(p))}</span></button>`).join('')}</div>
+      ${m.keuze ? `<button class="btn link block" data-action="motm-change" data-id="">Toch niet wijzigen</button>` : ''}`;
   } else if (tab === 'aanwezig') {
     const n = counts(c, w);
     body = `${gespeeld || w.afgelast ? '' : `<div class="card">${h2('Jouw aanwezigheid')}${reactButtons(c, w, { view: false })}<p class="muted small m0">Wijzigen kan tot de aftrap.</p></div>`}
@@ -399,11 +402,11 @@ function pageKaarten(c) {
 function pageMotm(c) {
   const ranked = S.ranking(S.motmCounts(c.D));
   const per = S.played(c.D).filter((w) => w.motm.winnaars.length).reverse().map((w) => `<div class="row static"><span class="dateblk"><b>${dDay(w.datum)}</b><span>${esc(dMon(w.datum))}</span></span>
-    <span class="grow"><span class="name">${esc(w.motm.winnaars.map((k) => nm(c, k)).join(', '))}</span><span class="muted small">${w.odcThuis ? 'thuis' : 'uit'} tegen ${esc(teamShort(w.tegenstander))} · ${plural(w.motm.stemmen[w.motm.winnaars[0]], 'stem', 'stemmen')}</span></span>
+    <span class="grow"><span class="name">${esc(w.motm.winnaars.map((k) => nm(c, k)).join(', '))}</span><span class="muted small">${w.odcThuis ? 'thuis' : 'uit'} tegen ${esc(teamShort(w.tegenstander))}</span></span>
     ${formChips([S.result(w)])}</div>`).join('');
   const body = `${h2('Seizoensstand')}${ranked.length ? tbl([['#', 'n'], ['Speler', 'wide'], ['×', 'n']], rankRows(c, ranked)) : empty('Nog geen winnaars.', 'star')}
     ${per ? `${h2('Per wedstrijd')}<div class="list">${per}</div>` : ''}
-    <p class="muted small">Na elke wedstrijd stemt het team 48 uur lang. Je mag op jezelf stemmen; coaches stemmen mee maar zijn niet kiesbaar. Gelijke stemmen = meer winnaars.</p>`;
+    <p class="muted small">Na elke uitslag stemt het team 48 uur lang op een speler of spelercoach. Je mag op jezelf stemmen.</p>`;
   return page(c, { sec: 'statistieken', active: 'motm', title: 'Man of the Match', back: 'statistieken', body });
 }
 
@@ -872,6 +875,9 @@ export function notifications(c) {
   if (next?.rijders.includes(c.meKey)) out.push({ id: `rit-${next.id}`, ic: 'car', t: `Je bent aan de beurt om te rijden: ${dShort(next.datum)} naar ${teamShort(next.tegenstander)}`, href: 'agenda', d: c.D.vandaag });
   if (next?.gepubliceerd) out.push({ id: `ops-${next.id}`, ic: 'field', t: `De opstelling tegen ${teamShort(next.tegenstander)} is gepubliceerd`, href: 'wedstrijden', d: c.D.vandaag });
   for (const p of openPolls(c).filter((x) => x.deadline && x.stemmen[c.meKey] === undefined)) out.push({ id: `poll-${p.id}`, ic: 'poll', t: `Nieuwe poll: ${p.vraag}`, href: 'polls', d: c.today });
+  for (const w of S.played(c.D).filter((x) => x.motm.sluit > Date.now() && !x.motm.keuze)) out.push({ id: `motm-stem-${w.id}`, ic: 'star', t: `Stem voor de Man of the Match tegen ${teamShort(w.tegenstander)}`, href: `wedstrijd/${w.id}/stemming`, d: w.datum });
+  const mw = S.played(c.D).filter((x) => x.motm.winnaars.length).at(-1);
+  if (mw) out.push({ id: `motm-${mw.id}`, ic: 'star', t: `Man of the Match tegen ${teamShort(mw.tegenstander)}: ${mw.motm.winnaars.map((k) => nm(c, k)).join(' en ')}`, href: `wedstrijd/${mw.id}/stemming`, d: mw.motm.sluitDatum });
   const fine = c.D.boetes.filter((b) => b.speler === c.meKey).at(-1);
   if (fine) out.push({ id: `boete-${fine.id}`, ic: 'euro', t: `Je hebt een boete gekregen: ${S.fineOf(c.D, fine).naam}`, href: `boetepot/${c.meKey}`, d: fine.datum });
   if (c.isAdmin) {

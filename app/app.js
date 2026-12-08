@@ -40,6 +40,7 @@ const state = {
   luSel: null,              // gekozen plek of speler bij tikken
   toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
   darts: { ...DT.load(localStorage), invoer: '', fout: null }, // dartcounter: alleen op dit toestel
+  motmEdit: null,           // wedstrijd-id waarvan je je MotM-keuze aan het wijzigen bent
   dc: { tekst: '', melding: null, plan: null, done: null }, // Don Carlo: de zin, wat hij niet begreep, het voorstel, het laatste resultaat (met ongedaan maken)
 };
 
@@ -166,7 +167,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -190,6 +191,8 @@ async function loadCore() {
     sb.from('league_matches').select('id,datum,tijd,thuis,uit,voor,tegen').order('datum').order('tijd').then(must),
     // alleen coaches krijgen rijen terug (RLS)
     sb.from('lineup_concepts').select('wedstrijd_id,member_id,periodes,gasten,updated_at').then(must),
+    sb.rpc('motm_stand').then(must),
+    sb.from('motm_votes').select('wedstrijd_id,keuze').then(must), // RLS: alleen je eigen stem
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -205,6 +208,7 @@ async function loadCore() {
   applyAttendance(attendance);
   applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
+  applyMotm(motmRounds, motmMine);
   applyFines(fineTypes, fines);
   applyPolls(polls, pollVotes, pollCounts);
   await loadPhotos();
@@ -337,7 +341,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: ['spelercoach', 'coach', 'trainer'].includes(state.me.role), isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, read: state.read, today: localDate(),
-    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep, darts: state.darts,
+    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep, darts: state.darts, motmEdit: state.motmEdit,
   };
 }
 
@@ -700,6 +704,14 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('poll_vote', { p_poll: p.id, p_optie: i })); return true; });
     if (ok) { await busy(null, refresh); toast('Stem opgeslagen'); }
   },
+  'motm-vote': async (el) => {
+    const w = state.demo.wedstrijden.find((x) => x.id === el.dataset.id), m = memberById(el.dataset.m);
+    if (!w || !m) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('motm_vote', { p_wedstrijd: w.id, p_keuze: m.id })); return true; });
+    if (!ok) return;
+    w.motm.keuze = keyOfMember(m); state.motmEdit = null; render(); toast('Keuze opgeslagen');
+  },
+  'motm-change': (el) => { state.motmEdit = el.dataset.id || null; render(); },
   'poll-new': () => openPollSheet(),
   'poll-opt-add': (el) => {
     const box = el.form.querySelector('[data-opts]'), n = box.querySelectorAll('input').length + 1;
@@ -941,7 +953,7 @@ const ACTIONS = {
 };
 
 // Een wedstrijd uit de database in de vorm die de pagina's kennen. Uitslag, doelpunten en kaarten komen er in applyCratesAndResults bij.
-// shortcut: wissels, rijders en MotM-stemmen hebben nog geen tabel; die blijven leeg tot ze gebouwd worden.
+// shortcut: wissels en rijders hebben nog geen tabel; die blijven leeg tot ze gebouwd worden.
 function toMatch(r) {
   const odc = state.demo.odc, tijd = r.tijd?.slice(0, 5) ?? null;
   return { id: r.id, datum: r.datum, tijd, start: new Date(`${r.datum}T${tijd ?? '23:59'}`).getTime(), tegenstander: r.tegenstander,
@@ -991,12 +1003,23 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
     const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id);
     if (!w) continue;
     w.voor = r.voor; w.tegen = r.tegen; w.status = 'gespeeld';
-    w.motm ??= { winnaars: [], stemmen: {} }; // shortcut: stemmen voor Man of the Match komt in stap 3
     w.goals = goals.filter((g) => g.wedstrijd_id === r.wedstrijd_id)
       .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null }));
     w.kaarten = cards.filter((k) => k.wedstrijd_id === r.wedstrijd_id && key.has(k.member_id)).map((k) => ({ speler: key.get(k.member_id), kleur: k.kleur }));
     // In de wedstrijdselectie (telt als "Wed."): wie Aanwezig zei, plus wie scoorde of een assist gaf.
     w.selectie = [...new Set([...Object.keys(w.reacties).filter((k) => w.reacties[k] === 'ja'), ...w.goals.flatMap((g) => [g.door, g.assist]).filter((k) => k && k !== 'eigen')])];
+  }
+}
+
+// Man of the Match: winnaars komen pas na de 48 uur mee; van de stemmen alleen je eigen keuze.
+function applyMotm(rounds, mine) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  for (const r of rounds) {
+    const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id);
+    if (!w) continue;
+    const sluit = new Date(r.sluit), keuze = mine.find((v) => v.wedstrijd_id === r.wedstrijd_id)?.keuze;
+    w.motm = { winnaars: (r.winnaars ?? []).map((id) => key.get(id)).filter(Boolean), vast: r.winnaars !== null, stemmen: {}, sluit: sluit.getTime(),
+      sluitDatum: localDate(sluit), sluitTijd: sluit.toTimeString().slice(0, 5), keuze: keuze ? key.get(keuze) ?? null : null };
   }
 }
 

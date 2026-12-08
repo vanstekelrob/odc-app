@@ -514,6 +514,44 @@ for (const t of ['match_results', 'match_goals', 'match_cards', 'fines'])
   assert.equal((await db.query(`select count(*)::int n from ${t} where wedstrijd_id = 'w3'`)).rows[0].n, 0, `gewist: ${t}`);
 await fails(user(B, `select clear_match_result('w3')`), /geen uitslag/);
 
+// ── Man of the Match: 48 uur na de eerste uitslag, alleen je eigen stem leesbaar, winnaar pas na sluiting ──
+const [D, E] = [4, 5].map(uid);
+const [{ id: mD }] = await reg(D, 'dirk', code2);
+const [{ id: mE }] = await reg(E, 'eva', code2);
+await user(A, `select admin_set_role($1, 'coach')`, [mD]);
+await user(A, `select admin_set_role($1, 'trainer')`, [mE]);
+const [{ h }] = (await db.query(`select extract(epoch from sluit - now()) / 3600 h from motm_rounds where wedstrijd_id = 'w1'`)).rows;
+assert.ok(h > 47.9 && h <= 48, 'stemming sluit 48 uur na de uitslag');
+assert.equal((await db.query(`select count(*)::int n from motm_rounds where wedstrijd_id = 'w3'`)).rows[0].n, 0, 'uitslag gewist = geen stemming');
+await fails(user(A, `select motm_vote('w1', $1)`, [mD]), /niet kiesbaar/); // coach
+await fails(user(A, `select motm_vote('w1', $1)`, [mE]), /niet kiesbaar/); // trainer
+await fails(user(A, `select motm_vote('w1', $1)`, [gast]), /niet kiesbaar/);
+await fails(user(X, `select motm_vote('w1', $1)`, [mA]), /geen teamlid/);
+await fails(user(A, `select motm_vote('w77', $1)`, [mA]), /geen stemming/);
+await fails(user(A, `insert into motm_votes (wedstrijd_id, member_id, keuze) values ('w1', $1, $1)`, [mA]), /permission denied/);
+await fails(user(A, `select motm_winners('w1')`), /permission denied/);
+await user(A, `select motm_vote('w1', $1)`, [mA]); // op jezelf mag
+await user(C, `select motm_vote('w1', $1)`, [mC]);
+await user(C, `select motm_vote('w1', $1)`, [mA]); // keuze wijzigen
+await user(D, `select motm_vote('w1', $1)`, [mC]); // coach stemt mee
+await user(E, `select motm_vote('w1', $1)`, [mC]); // trainer stemt mee
+assert.deepEqual(await user(C, `select keuze from motm_votes`), [{ keuze: mA }], 'alleen je eigen stem (gewijzigd)');
+assert.equal((await user(A, `select * from motm_votes`)).length, 1, 'ook een admin ziet alleen zijn eigen stem');
+assert.equal((await user(B, `select winnaars from motm_stand() where wedstrijd_id = 'w1'`))[0].winnaars, null, 'open: geen tussenstand');
+assert.equal((await user(X, `select * from motm_stand()`)).length, 0, 'geen teamlid ziet niets');
+await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where wedstrijd_id in ('w1', 'w2')`);
+await fails(user(B, `select motm_vote('w1', $1)`, [mA]), /gesloten/);
+assert.deepEqual((await user(B, `select winnaars from motm_stand() where wedstrijd_id = 'w1'`))[0].winnaars, [mC], '2-2: de stemmen van coach en trainer beslissen');
+await user(B, `select set_match_result('w1', 0, 3, '[]')`);
+assert.deepEqual((await user(B, `select winnaars from motm_stand() where wedstrijd_id = 'w1'`))[0].winnaars, [mC], 'uitslag wijzigen heropent niets');
+await db.query(`update motm_rounds set sluit = now() + interval '1 hour', winnaars = null where wedstrijd_id = 'w2'`);
+await user(A, `select motm_vote('w2', $1)`, [mA]);
+await user(B, `select motm_vote('w2', $1)`, [mC]);
+await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where wedstrijd_id = 'w2'`);
+assert.deepEqual(new Set((await user(C, `select winnaars from motm_stand() where wedstrijd_id = 'w2'`))[0].winnaars), new Set([mA, mC]), 'nog gelijk: allebei MotM');
+await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where true`);
+assert.ok((await user(C, `select winnaars from motm_stand()`)).every((r) => r.winnaars !== null), 'gesloten rondes worden vastgezet');
+
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);
 await user(C, `select password_changed()`);
@@ -522,7 +560,7 @@ assert.equal((await db.query(`select must_change_password m from members where i
 // ── Nieuw seizoen: alleen admin, met bevestiging; alles van het seizoen weg, accounts en boetelijst blijven ──
 const telSeizoen = async () => (await db.query(`select (select count(*) from fines) + (select count(*) from matches) + (select count(*) from league_matches)
   + (select count(*) from match_results) + (select count(*) from activities) + (select count(*) from polls) + (select count(*) from crates)
-  + (select count(*) from stat_corrections) + (select count(*) from attendance) n`)).rows[0].n;
+  + (select count(*) from stat_corrections) + (select count(*) from attendance) + (select count(*) from motm_rounds) + (select count(*) from motm_votes) n`)).rows[0].n;
 assert.ok(Number(await telSeizoen()) > 0, 'er staat seizoensdata in');
 const ledenVoor = (await db.query(`select count(*)::int n from members`)).rows[0].n;
 await fails(user(C, `select season_reset('nieuw seizoen')`), /alleen voor admins/);
