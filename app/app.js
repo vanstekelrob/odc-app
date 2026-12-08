@@ -770,10 +770,19 @@ const ACTIONS = {
   'toep-join': (el) => toepJoin(el.dataset.naam),
   'darts-set': (el) => { const s = state.darts.setup, k = el.dataset.k; s[k] = k === 'uit' ? el.dataset.v : Number(el.dataset.v); dartsCommit(); },
   'darts-legs': (el) => { const s = state.darts.setup; s.legs = Math.min(DT.LEGS_MAX, Math.max(1, s.legs + Number(el.dataset.d))); dartsCommit(); },
+  'darts-add': () => { const s = state.darts.setup; if (s.spelers.length < DT.MAX_SPELERS) { s.spelers.push(''); s.gasten.push(''); dartsCommit(); } },
+  'darts-del': (el) => {
+    const s = state.darts.setup, i = Number(el.dataset.i);
+    if (s.spelers.length <= 2) return;
+    s.spelers.splice(i, 1); s.gasten.splice(i, 1);
+    if (s.begint >= s.spelers.length) s.begint = 0;
+    dartsCommit();
+  },
   'darts-start': () => {
     const d = state.darts, namen = dartsNamen(ctx(), d.setup);
-    if (namen.some((n) => !n)) return toast('Kies twee spelers');
-    if (namen[0].toLowerCase() === namen[1].toLowerCase()) return toast('Kies twee verschillende spelers');
+    if (namen.some((n) => !n)) return toast('Kies voor elke plek een speler');
+    if (new Set(namen.map((n) => n.toLowerCase())).size < namen.length) return toast('Elke speler mag maar één keer meedoen');
+    if (d.setup.begint >= namen.length) d.setup.begint = 0;
     d.potje = DT.newPotje(d.setup, namen); dartsCommit();
   },
   'darts-key': (el) => {

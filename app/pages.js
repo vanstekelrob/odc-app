@@ -37,7 +37,7 @@ const av = (c, k, cls = 'sm') => c.avatar(mem(c, k) ?? { first_name: '?' }, cls)
 const known = (c) => (r) => c.byKey.has(r.key);
 const players = (c) => c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
 const STAF = ['spelercoach', 'coach', 'trainer'];
-// Boetepot en toepen: spelers, spelercoaches en coaches; trainers niet (Rob 2026-12-08).
+// Boetepot, kratjes en toepen: spelers, spelercoaches en coaches; trainers niet (Rob 2026-12-08).
 const kantineLeden = (c) => c.members.filter((m) => FINE_ROLES.includes(m.role));
 const teamShort = (t) => t.replace(/\s+O23-\d+$/, '');
 const POSTCODE = /^\d{4}\s?[A-Z]{2}\s+/; // '5404NH Uden' → 'Uden'
@@ -599,7 +599,7 @@ function pageSpeler(c, username) {
 // ═════════ KANTINE ═════════
 function hubKantine(c) {
   const pot = S.finePot(c.D);
-  const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
+  const order = S.crateOrder(c.D, kantineLeden(c).map((m) => m.username), (k) => nm(c, k));
   const last = c.D.boetes.filter((b) => c.byKey.has(b.speler)).slice(-3).reverse().map((b) => S.fineOf(c.D, b));
   const mine = pot.rows.find((r) => r.key === c.meKey), canFine = FINE_ROLES.includes(c.me.role);
   const tp = c.toep.potje;
@@ -659,7 +659,7 @@ function pageBoetepot(c, tab = '') {
 }
 
 function pageKratjes(c) {
-  const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
+  const order = S.crateOrder(c.D, kantineLeden(c).map((m) => m.username), (k) => nm(c, k));
   const first = order[0];
   const body = `${first ? `<div class="card hero">${av(c, first.key, 'lg')}<div><span class="kicker-dark">Aan de beurt</span><b>${esc(nm(c, first.key))}</b>
       <span class="muted small">${plural(first.n, 'kratje', 'kratjes')} gehaald · ${first.laatst ? `laatst ${esc(dShort(first.laatst))}` : 'nog nooit'}</span></div></div>` : ''}
@@ -675,13 +675,14 @@ function pageKratjes(c) {
 
 // ═════════ TOEPEN ═════════
 // ═════════ DARTS ═════════
-// DartCounter v1 (Rob 2026-12-08): twee spelers, alleen op dit toestel (c.darts, localStorage). Voor iedereen sinds 2026-12-08.
+// DartCounter v1 (Rob 2026-12-08): 2 tot 8 spelers, alleen op dit toestel (c.darts, localStorage). Voor iedereen sinds 2026-12-08.
 const dartLeden = (c) => c.members.filter((m) => m.role !== 'gast');
 export const dartsNamen = (c, s) => s.spelers.map((k, i) => (k === '__gast' ? (s.gasten[i].trim() || `Gast ${i + 1}`) : k ? nm(c, k) : ''));
 function dartsSetup(c) {
   const s = c.darts.setup, namen = dartsNamen(c, s);
   const keuze = (k, v, opts) => `<div class="chips">${opts.map(([w, l]) => `<button aria-pressed="${v === w}" data-action="darts-set" data-k="${k}" data-v="${w}">${esc(l)}</button>`).join('')}</div>`;
-  const speler = (i) => `<div class="dt-sp"><label class="small b" for="dt-sp${i}">Speler ${i + 1}</label>
+  const n = s.spelers.length;
+  const speler = (i) => `<div class="dt-sp"><span class="dt-sph"><label class="small b" for="dt-sp${i}">Speler ${i + 1}</label>${n > 2 ? `<button class="btn link dt-del" data-action="darts-del" data-i="${i}" aria-label="Speler ${i + 1} weghalen">${icon('x')}</button>` : ''}</span>
       <select id="dt-sp${i}" data-change="darts-speler" data-i="${i}"><option value="">Kies…</option>
         ${dartLeden(c).map((m) => `<option value="${esc(m.username)}"${s.spelers[i] === m.username ? ' selected' : ''}>${esc(fullName(m))}</option>`).join('')}
         <option value="__gast"${s.spelers[i] === '__gast' ? ' selected' : ''}>Gastspeler…</option></select>
@@ -692,8 +693,9 @@ function dartsSetup(c) {
       <div class="dt-row"><span class="dt-l">First to</span><span class="stepper"><button class="btn ghost sm" data-action="darts-legs" data-d="-1" aria-label="1 leg minder"${s.legs > 1 ? '' : ' disabled'}>−</button>
         <b class="num dt-legs">${s.legs}</b><button class="btn ghost sm" data-action="darts-legs" data-d="1" aria-label="1 leg meer"${s.legs < DT.LEGS_MAX ? '' : ' disabled'}>+</button></span>
         <span class="muted small">${s.legs === 1 ? 'leg' : 'legs'} · best of ${2 * s.legs - 1}</span></div></div>
-    <div class="card dt-setup"><div class="dt-sps">${speler(0)}${speler(1)}</div>
-      <div class="dt-row"><span class="dt-l">Begint</span>${keuze('begint', s.begint, [0, 1].map((i) => [i, namen[i] || `Speler ${i + 1}`]))}</div>
+    <div class="card dt-setup"><div class="dt-sps">${s.spelers.map((_, i) => speler(i)).join('')}</div>
+      ${n < DT.MAX_SPELERS ? `<button class="btn ghost toep-join" data-action="darts-add">${icon('plus')}Speler toevoegen</button>` : ''}
+      <div class="dt-row"><span class="dt-l">Begint</span>${keuze('begint', s.begint, s.spelers.map((_, i) => [i, namen[i] || `Speler ${i + 1}`]))}</div>
       <label class="check"><input type="checkbox" data-change="darts-opt" name="geluid"${s.geluid ? ' checked' : ''}>Geluid bij 180, bust en leg</label>
       <label class="check"><input type="checkbox" data-change="darts-opt" name="pijlen"${s.pijlen ? ' checked' : ''}>Bij uitgooien vragen hoeveel pijlen</label></div>
     <button class="btn primary block toep-start" data-action="darts-start">Start potje</button>
@@ -710,7 +712,7 @@ function dartsBoard(c) {
       <div class="toep-mid"><b>Leg ${st.leg} · first to ${p.legs}</b><span class="muted small">${p.start} · ${p.uit === 'dubbel' ? 'double out' : 'straight out'}</span></div>
       <button class="btn ghost sm icon-only" data-action="darts-undo" aria-label="Laatste beurt ongedaan maken"${p.beurten.length ? '' : ' disabled'}>${icon('undo')}</button>
       <button class="btn ghost sm icon-only" data-action="darts-geluid" aria-label="Geluid ${d.setup.geluid ? 'uit' : 'aan'}zetten">${icon(d.setup.geluid ? 'sound' : 'mute')}</button></div>
-    <div class="dt-cards">${st.spelers.map(card).join('')}</div>
+    <div class="dt-cards${st.spelers.length > 2 ? ' klein' : ''}" style="--n:${st.spelers.length <= 4 ? st.spelers.length : Math.ceil(st.spelers.length / 2)}">${st.spelers.map(card).join('')}</div>
     <div class="dt-uit">${route ? `<span class="small muted">Uitgooien</span>${route.map((l) => `<b class="dt-seg">${l}</b>`).join('')}` : `<span class="small muted">${esc(aan.naam)} kan nog niet uit</span>`}</div>
     <div class="dt-inv"><span class="small muted ell">${esc(aan.naam)} gooit</span>${d.fout ? `<span class="dt-fout small" role="alert">${esc(d.fout)}</span>` : ''}<b class="num">${d.invoer || '0'}</b></div>
     <div class="dt-quick">${[26, 41, 45, 60, 100, 140, 180].map((n) => `<button class="btn ghost" data-action="darts-snel" data-v="${n}">${n}</button>`).join('')}<button class="btn ghost dt-bust" data-action="darts-bust">Bust</button></div>
@@ -718,13 +720,17 @@ function dartsBoard(c) {
       <button class="btn ghost dt-wis" data-action="darts-wis" aria-label="Laatste cijfer wissen"${d.invoer ? '' : ' disabled'}>Wis</button><button class="btn ghost" data-action="darts-key" data-v="0">0</button><button class="btn primary" data-action="darts-ok">Goed</button></div>`;
 }
 function dartsEinde(c) {
-  const p = c.darts.potje, st = DT.stand(p), [a, b] = st.spelers;
+  const p = c.darts.potje, st = DT.stand(p), sp = st.spelers, [a, b] = sp, twee = sp.length === 2;
   const rij = (l, f) => `<tr><td class="num b">${f(a)}</td><th scope="row">${l}</th><td class="num b r">${f(b)}</td></tr>`;
-  return `<div class="card dt-win"><span class="kicker-dark">Winnaar</span><b class="dt-wnaam">${esc(st.spelers[st.winnaar].naam)}</b>
-      <span class="num dt-score">${a.legs} – ${b.legs}</span><span class="muted small">${p.start} · ${p.uit === 'dubbel' ? 'double out' : 'straight out'} · first to ${p.legs}</span></div>
-    <div class="card"><table class="dt-stats"><thead><tr><th scope="col">${esc(a.naam)}</th><th></th><th scope="col" class="r">${esc(b.naam)}</th></tr></thead><tbody>
+  const tabel = twee ? `<table class="dt-stats"><thead><tr><th scope="col">${esc(a.naam)}</th><th></th><th scope="col" class="r">${esc(b.naam)}</th></tr></thead><tbody>
       ${rij('3-darts gemiddelde', (s) => DT.gemiddelde(s).toFixed(1))}${rij('Hoogste worp', (s) => s.hoog)}${rij('Hoogste finish', (s) => s.finish || '–')}
-      ${rij('100+ worpen', (s) => s.tons)}${rij('Laatste worp', (s) => esc(s.laatst ?? '–'))}${rij('Pijlen', (s) => s.pijlen)}</tbody></table></div>
+      ${rij('100+ worpen', (s) => s.tons)}${rij('Laatste worp', (s) => esc(s.laatst ?? '–'))}${rij('Pijlen', (s) => s.pijlen)}</tbody></table>`
+    // Meer spelers: een rij per speler, op legs en dan gemiddelde.
+    : `<table class="dt-stats dt-veel"><thead><tr><th scope="col">Speler</th><th scope="col">Legs</th><th scope="col">Gem.</th><th scope="col">Hoog</th><th scope="col">Finish</th><th scope="col">100+</th></tr></thead><tbody>
+      ${[...sp].sort((x, y) => y.legs - x.legs || DT.gemiddelde(y) - DT.gemiddelde(x)).map((s) => `<tr><th scope="row" class="ell">${esc(s.naam)}</th><td class="num b">${s.legs}</td><td class="num">${DT.gemiddelde(s).toFixed(1)}</td><td class="num">${s.hoog}</td><td class="num">${s.finish || '–'}</td><td class="num">${s.tons}</td></tr>`).join('')}</tbody></table>`;
+  return `<div class="card dt-win"><span class="kicker-dark">Winnaar</span><b class="dt-wnaam">${esc(sp[st.winnaar].naam)}</b>
+      ${twee ? `<span class="num dt-score">${a.legs} – ${b.legs}</span>` : ''}<span class="muted small">${p.start} · ${p.uit === 'dubbel' ? 'double out' : 'straight out'} · first to ${p.legs}</span></div>
+    <div class="card">${tabel}</div>
     <div class="btn-row"><button class="btn primary" data-action="darts-again">Nieuw potje</button><button class="btn ghost" data-action="darts-end">Andere spelers</button></div>
     <button class="btn link block" data-action="darts-undo">Verkeerd ingevoerd? Laatste beurt ongedaan maken</button>`;
 }
@@ -968,7 +974,7 @@ export const WIDGETS = {
       if (size === 'klein') return mini('Boetepot', `<span class="red">${euro(pot.totaal)}</span>`, 'in de pot');
       return `<p class="m0 small">In de pot: <b class="red">${euro(pot.totaal)}</b></p>${listRows(pot.rows.filter(known(c)).slice(0, 7).map((r) => rankLi(c, r, euro(r.totaal))))}`; } },
   kratjes: { title: 'Kratjes', hub: 'kantine', sizes: ['hoog', 'klein'], desc: 'Wie aan de beurt is en daarna',
-    render: (c, size) => { const o = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k)); if (!o.length) return null;
+    render: (c, size) => { const o = S.crateOrder(c.D, kantineLeden(c).map((m) => m.username), (k) => nm(c, k)); if (!o.length) return null;
       if (size === 'klein') return mini('Kratje', esc(sn(c, o[0].key)), 'aan de beurt');
       return listRows(o.slice(0, 8).map((x, i) => `<li class="${i === 0 ? 'hl' : ''}"><span class="pos num">${i + 1}</span><span class="grow ell">${esc(sn(c, x.key))}</span><b class="num">${x.n}</b></li>`)); } },
   toepen: { title: 'Toepen', hub: 'kantine', href: 'toepen', sizes: ['klein'], desc: 'Meteen naar het toepscherm: het lopende potje of een nieuw potje',

@@ -654,3 +654,16 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 .dt-stats .r { text-align: right; }
 .dt-stats td.num { font-size: 1.0625rem; }
 .dt-pijlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 4px; }
+.dt-sph { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
+.btn.link.dt-del { min-height: 24px; color: var(--muted); }
+.dt-cards { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); }
+.dt-cards.klein { gap: 5px; }
+.dt-cards.klein .dt-card { padding: 4px 4px 3px; border-radius: 12px; }
+.dt-cards.klein .dt-naam { font-size: .75rem; }
+.dt-cards.klein .dt-rest { font-size: 1.75rem; }
+.dt-cards.klein .dt-mini { grid-template-columns: 1fr; }
+.dt-cards.klein .dt-mini span + span { display: none; }
+.dt-cards.klein .dt-dots i { width: 6px; height: 6px; }
+.dt-veel th, .dt-veel td { text-align: center; font-size: .8125rem; }
+.dt-veel th:first-child { text-align: left; max-width: 110px; }
+.dt-veel thead th { color: var(--muted); font-size: .6875rem; font-weight: 600; }

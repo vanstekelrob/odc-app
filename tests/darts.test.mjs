@@ -97,6 +97,18 @@ assert.equal(D.stand(e).winnaar, 0);
 assert.ok(D.check(e, 20).fout, 'potje klaar');
 assert.equal(D.bust(e), false);
 
+// Drie spelers: om de beurt in volgorde, elke leg begint de volgende speler.
+const drie = D.newPotje({ ...setup, legs: 2, begint: 1 }, ['Piet', 'Klaas', 'Jan'], 1);
+assert.equal(D.stand(drie).aan, 1);
+D.gooi(drie, 60); D.gooi(drie, 0);
+assert.equal(D.stand(drie).aan, 0, 'na Jan weer Piet');
+D.gooi(drie, 0); D.gooi(drie, 41, 2);   // Klaas gooit 101 uit
+st = D.stand(drie);
+assert.equal(st.spelers[1].legs, 1);
+assert.equal(st.leg, 2);
+assert.equal(st.aan, 2, 'leg 2 begint bij Jan');
+assert.ok(st.spelers.every((x) => x.rest === 101));
+
 // Opslag: kapot of oud = opnieuw beginnen.
 const mem = (v) => ({ getItem: () => v });
 assert.deepEqual(D.load(mem('{kapot')), D.emptyState());

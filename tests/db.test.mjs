@@ -402,8 +402,11 @@ await user(A, `select admin_set_role($1, 'trainer')`, [mC]);
 const ft = (await user(C, `select fine_add($1, 'b1') id`, [mA]))[0].id; // trainer deelt uit
 await fails(user(B, `select fine_add($1, 'b1')`, [mC]), /alleen voor spelers, spelercoaches en coaches/);
 assert.equal((await user(C, `select can_edit() ok`))[0].ok, true, 'trainer mag bewerken');
+await fails(user(B, `select crate_add($1)`, [mC]), /alleen voor spelers, spelercoaches en coaches/); // trainer: geen kratjes
 await user(A, `select admin_set_role($1, 'coach')`, [mC]);
 const fc = (await user(B, `select fine_add($1, 'b1') id`, [mC]))[0].id; // coach krijgt een boete
+await user(B, `select crate_add($1)`, [mC]); // en haalt kratjes
+await db.query(`delete from crates where id = (select max(id) from crates where member_id = $1)`, [mC]);
 await db.query(`delete from fines where id in ($1, $2)`, [ft, fc]);
 await db.query(`delete from audit_log where id > $1`, [auditVoor]); // het logboek verderop telt zonder deze proef
 await user(A, `select admin_set_role($1, 'speler')`, [mC]);

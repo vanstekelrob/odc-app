@@ -1,9 +1,10 @@
-// Darts: scorebord voor twee spelers (DartCounter v1, specificatie Rob 2026-12-08). Staat alleen op dit toestel
+// Darts: scorebord voor 2 tot 8 spelers (DartCounter v1, specificatie Rob 2026-12-08). Staat alleen op dit toestel
 // (localStorage), net als toepen: geen standen, records of boetes. Elke beurt is één getal (0–180); de stand
 // rekenen we telkens opnieuw uit alle beurten, zodat ongedaan maken altijd klopt (ook na een gewonnen leg of potje).
 const KEY = 'odc-darts-v1';
 export const STARTS = [501, 301, 701];
 export const LEGS_MAX = 9;
+export const MAX_SPELERS = 8;
 // Met 3 pijlen niet te gooien (zelfs zonder dubbel op het eind).
 const ONMOGELIJK = new Set([163, 166, 169, 172, 173, 175, 176, 178, 179]);
 
@@ -23,7 +24,7 @@ export function newPotje(setup, namen, now = Date.now()) {
   return { id: `d${now}`, start: setup.start, uit: setup.uit, legs: setup.legs, namen, begint: setup.begint, beurten: [] };
 }
 
-// De stand na alle beurten. Leg k (vanaf 0) begint bij de andere speler dan leg k−1.
+// De stand na alle beurten. Om de beurt in de volgorde van de spelers; elke leg begint de volgende speler.
 export function stand(p) {
   const sp = p.namen.map((naam) => ({ naam, rest: p.start, legs: 0, punten: 0, pijlen: 0, hoog: 0, finish: 0, tons: 0, laatst: null }));
   let leg = 0, aan = p.begint, winnaar = null;
@@ -37,11 +38,11 @@ export function stand(p) {
       if (s.rest === 0) {
         s.legs++; s.finish = Math.max(s.finish, b.score); s.laatst = `Uit ${b.score}`;
         if (s.legs >= p.legs) { winnaar = aan; break; }
-        leg++; aan = (p.begint + leg) % 2; for (const x of sp) x.rest = p.start;
+        leg++; aan = (p.begint + leg) % sp.length; for (const x of sp) x.rest = p.start;
         continue;
       }
     }
-    aan = 1 - aan;
+    aan = (aan + 1) % sp.length;
   }
   return { spelers: sp, leg: leg + 1, aan, winnaar };
 }
