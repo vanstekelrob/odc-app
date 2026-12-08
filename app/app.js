@@ -1193,10 +1193,19 @@ function onPointerMove(e) {
     drag.el.classList.add('dragging');
   }
   drag.ghost.style.transform = `translate(${e.clientX - 20}px, ${e.clientY - 20}px)`;
+  drag.y = e.clientY; if (!drag.raf) drag.raf = requestAnimationFrame(autoScroll);
+}
+// Slepen in de bovenste of onderste 20% van het scherm schuift de pagina mee (anders zijn bv. de spitsen onbereikbaar vanaf de bank).
+function autoScroll() {
+  if (!drag?.ghost) return;
+  const box = drag.el.closest('#sheet') ?? document.scrollingElement, h = innerHeight, zone = h * 0.2;
+  const diep = drag.y < zone ? (drag.y - zone) / zone : drag.y > h - zone ? (drag.y - (h - zone)) / zone : 0;
+  if (diep) box.scrollTop += Math.max(-1, Math.min(1, diep)) * 14;
+  drag.raf = requestAnimationFrame(autoScroll);
 }
 function onPointerUp(e) {
   if (!drag || e.pointerId !== drag.id) return;
-  const d = drag; drag = null;
+  const d = drag; drag = null; cancelAnimationFrame(d.raf);
   if (!d.ghost) return;
   d.ghost.remove(); d.el.classList.remove('dragging'); skipClick = true; setTimeout(() => { skipClick = false; }, 0);
   const target = document.elementFromPoint(e.clientX, e.clientY)?.closest('[data-lu] [data-pick]');
@@ -1204,7 +1213,7 @@ function onPointerUp(e) {
   if (!target || !luKey || target.closest('[data-lu]').dataset.lu !== luKey || target === d.el) return;
   luMove(luKey, pickOf(d.el), pickOf(target));
 }
-function onPointerCancel() { if (drag?.ghost) { drag.ghost.remove(); drag.el.classList.remove('dragging'); } drag = null; }
+function onPointerCancel() { cancelAnimationFrame(drag?.raf); if (drag?.ghost) { drag.ghost.remove(); drag.el.classList.remove('dragging'); } drag = null; }
 
 // Opgeslagen aanwezigheid gaat boven de voorbeelddata (de activiteiten zelf zijn nog voorbeeld).
 const findActivity = (id) => [...state.demo.wedstrijden, ...state.demo.activiteiten].find((x) => x.id === id);
