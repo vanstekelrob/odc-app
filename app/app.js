@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
+import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 
@@ -33,8 +33,9 @@ const state = {
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
   oauthError: null,         // foutmelding na terugkomst van Google
-  lu: { mine: null, team: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
-  luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'team:<wedstrijd>'
+  lu: { mine: null, mineGasten: {}, team: {}, concepts: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
+  luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'card:<wedstrijd>' (concept van de coach)
+  luGast: {},               // niet-opgeslagen gastnamen, zelfde sleutels
   luSel: null,              // gekozen plek of speler bij tikken
   toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
 };
@@ -162,15 +163,15 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
     sb.from('member_prefs').select('home').maybeSingle().then(({ data, error }) => { if (error) console.warn(error); return data; }),
     sb.from('attendance').select('member_id,activiteit_id,status').then(must),
     sb.from('activities').select('id,soort,titel,datum,tijd,locatie,afgelast,reeks').order('datum').order('tijd').then(must),
-    sb.from('team_lineups').select('wedstrijd_id,periodes,definitief').then(must),
-    sb.from('my_lineups').select('periodes').maybeSingle().then(must),
+    sb.from('team_lineups').select('wedstrijd_id,periodes,gasten').eq('definitief', true).then(must),
+    sb.from('my_lineups').select('periodes,gasten').maybeSingle().then(must),
     sb.from('crates').select('member_id,datum,door').order('id').then(must),
     sb.from('match_results').select('wedstrijd_id,voor,tegen').then(must),
     sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
@@ -184,6 +185,8 @@ async function loadCore() {
     sb.rpc('poll_counts').then(must),
     sb.from('matches').select('id,datum,tijd,tegenstander,thuis,locatie,afgelast').order('datum').order('tijd').then(must),
     sb.from('league_matches').select('id,datum,tijd,thuis,uit,voor,tegen').order('datum').order('tijd').then(must),
+    // alleen coaches krijgen rijen terug (RLS)
+    sb.from('lineup_concepts').select('wedstrijd_id,member_id,periodes,gasten,updated_at').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -198,7 +201,7 @@ async function loadCore() {
   state.demo.activiteiten = activities.map((a) => ({ ...a, tijd: a.tijd?.slice(0, 5) ?? null,
     start: new Date(`${a.datum}T${a.tijd ?? '23:59'}`).getTime(), reacties: {} }));
   applyAttendance(attendance);
-  applyLineups(teamLineups, myLineup);
+  applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
   applyFines(fineTypes, fines);
   applyPolls(polls, pollVotes, pollCounts);
@@ -331,7 +334,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, editHome: state.editHome, read: state.read, today: localDate(),
-    lu: state.lu, luDraft: state.luDraft, luSel: state.luSel, toep: state.toep,
+    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep,
   };
 }
 
@@ -613,24 +616,44 @@ const ACTIONS = {
   'ui': (el) => { state.ui[el.dataset.k] = el.dataset.v; if (el.dataset.k === 'per') state.luSel = null; render(); },
   // ── Opstelling ──
   'lu-save': async (el) => {
-    const key = el.dataset.key, def = el.dataset.def === '1';
-    if (def && !confirm('Opslaan als definitief? Dan ziet iedereen deze opstelling op de wedstrijdkaart.')) return;
-    const periodes = lineupDraft(ctx(), key);
-    const ids = periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, k]) => [s, idOfKey(k)]).filter(([, id]) => id)) : null));
-    const ok = await busy(el, async () => {
-      if (key === 'mine') must(await sb.rpc('save_my_lineup', { p_periodes: ids }));
-      else must(await sb.rpc('save_team_lineup', { p_wedstrijd: key.slice(5), p_periodes: ids, p_definitief: def }));
-      return true;
-    });
+    const periodes = lineupDraft(ctx(), 'mine'), gn = lineupGasten(ctx(), 'mine');
+    const ok = await busy(el, async () => { must(await sb.rpc('save_my_lineup', { p_periodes: lineupIds(periodes), p_gasten: gastIds(gn) })); return true; });
     if (!ok) return;
-    if (key === 'mine') state.lu.mine = periodes; else { state.lu.team[key.slice(5)] = { periodes, definitief: def }; applyLineupToMatch(key.slice(5)); }
-    delete state.luDraft[key]; state.luSel = null;
-    render(); toast(key === 'mine' ? 'Opgeslagen' : def ? 'Definitief: staat op de wedstrijdkaart' : 'Opgeslagen als concept');
+    state.lu.mine = periodes; state.lu.mineGasten = gn;
+    luClear('mine'); render(); toast('Opgeslagen');
   },
-  'lu-new': (el) => { state.luDraft[el.dataset.key] = freshLineup(ctx()); state.ui.per = '0'; state.luSel = null; render(); },
+  'lu-concept': async (el) => {
+    const key = el.dataset.key, id = key.slice(5), periodes = lineupDraft(ctx(), key), gn = lineupGasten(ctx(), key);
+    const ok = await busy(el, async () => { must(await sb.rpc('save_lineup_concept', { p_wedstrijd: id, p_periodes: lineupIds(periodes), p_gasten: gastIds(gn) })); return true; });
+    if (!ok) return;
+    (state.lu.concepts[id] ??= {})[state.me.username] = { periodes, gasten: gn, updated_at: new Date().toISOString() };
+    luClear(key); render(); toast('Opgeslagen als concept');
+  },
+  'lu-publish': async (el) => {
+    const key = el.dataset.key, id = key.slice(5), periodes = lineupDraft(ctx(), key), gn = lineupGasten(ctx(), key);
+    if (!periodes[1] || !periodes[2]) return toast('Vul eerst wisselbeurt 1 en 2 in', true);
+    if (!confirm('Definitief maken? Dan ziet iedereen deze opstelling en de wisselbeurten op de wedstrijdkaart.')) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('publish_lineup', { p_wedstrijd: id, p_periodes: lineupIds(periodes), p_gasten: gastIds(gn) })); return true; });
+    if (!ok) return;
+    state.lu.team[id] = { periodes, gasten: gn };
+    (state.lu.concepts[id] ??= {})[state.me.username] = { periodes, gasten: gn, updated_at: new Date().toISOString() };
+    applyLineupToMatch(id); luClear(key); render(); toast('Definitief: iedereen ziet de opstelling');
+  },
+  'lu-take': (el) => {
+    const t = state.lu.concepts[el.dataset.key.slice(5)]?.[el.dataset.from];
+    if (!t) return;
+    state.luDraft[el.dataset.key] = structuredClone(t.periodes); state.luGast[el.dataset.key] = { ...t.gasten };
+    state.luSel = null; render(); toast('Overgenomen; nog niet opgeslagen');
+  },
+  'lu-new': (el) => { state.luDraft[el.dataset.key] = freshLineup(ctx(), el.dataset.key); state.ui.per = '0'; state.luSel = null; render(); },
   'lu-reset': (el) => {
     const key = el.closest('[data-lu]').dataset.lu, d = structuredClone(lineupDraft(ctx(), key));
     d[Number(el.dataset.per)] = null; state.luDraft[key] = d; render();
+  },
+  // een wisselbeurt zonder wissels toch invullen (nodig om definitief te maken)
+  'lu-fill': (el) => {
+    const key = el.closest('[data-lu]').dataset.lu, d = structuredClone(lineupDraft(ctx(), key)), per = Number(el.dataset.per);
+    d[per] = { ...periodAt(d, per) }; state.luDraft[key] = d; render();
   },
   'att-view': (el) => { const h = attendanceSheet(ctx(), el.dataset.id); if (!h) return; sheet.innerHTML = h; if (!sheet.open) sheet.showModal(); },
   'react': async (el) => {
@@ -848,15 +871,29 @@ function toKeys(periodes) {
   const key = new Map(state.members.filter((m) => !m.archived_at).map((m) => [m.id, keyOfMember(m)]));
   return periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, id]) => [s, key.get(id)]).filter(([, k]) => k)) : null));
 }
-// De definitieve opstelling van de coach is "gepubliceerd" voor de wedstrijdkaart, het hub-paneel en het homepage-vak.
+const lineupIds = (periodes) => periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, k]) => [s, idOfKey(k)]).filter(([, id]) => id)) : null));
+const gastIds = (gn) => Object.fromEntries(Object.entries(gn).map(([k, v]) => [idOfKey(k), v.trim().slice(0, 30)]).filter(([id, v]) => id && v));
+function gastKeys(gn) {
+  const key = new Map(state.members.filter((m) => !m.archived_at).map((m) => [m.id, keyOfMember(m)]));
+  return Object.fromEntries(Object.entries(gn ?? {}).map(([id, v]) => [key.get(id), v]).filter(([k]) => k));
+}
+const luClear = (key) => { delete state.luDraft[key]; delete state.luGast[key]; state.luSel = null; };
+// De definitieve opstelling is "gepubliceerd" voor de wedstrijdkaart, het hub-paneel en het homepage-vak.
 function applyLineupToMatch(id) {
   const w = state.demo.wedstrijden.find((x) => x.id === id);
-  if (!w || w.status === 'gespeeld') return;
+  if (!w) return;
   const t = state.lu.team[id];
-  w.gepubliceerd = !!t?.definitief; w.basis = t?.definitief ? periodAt(t.periodes, 0) : {};
+  w.gepubliceerd = !!t; w.basis = t ? periodAt(t.periodes, 0) : {};
 }
-function applyLineups(teamRows, mine) {
-  state.lu = { mine: mine ? toKeys(mine.periodes) : null, team: Object.fromEntries(teamRows.map((r) => [r.wedstrijd_id, { periodes: toKeys(r.periodes), definitief: r.definitief }])) };
+function applyLineups(teamRows, mine, concepts) {
+  const keyOfId = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  const conc = {};
+  for (const r of concepts) {
+    const k = keyOfId.get(r.member_id);
+    if (k) (conc[r.wedstrijd_id] ??= {})[k] = { periodes: toKeys(r.periodes), gasten: gastKeys(r.gasten), updated_at: r.updated_at };
+  }
+  state.lu = { mine: mine ? toKeys(mine.periodes) : null, mineGasten: gastKeys(mine?.gasten),
+    team: Object.fromEntries(teamRows.map((r) => [r.wedstrijd_id, { periodes: toKeys(r.periodes), gasten: gastKeys(r.gasten) }])), concepts: conc };
   for (const w of state.demo.wedstrijden) applyLineupToMatch(w.id);
 }
 
@@ -1191,13 +1228,6 @@ function onClick(e) {
 
 function onInput(e) {
   const el = e.target;
-  if (el.dataset.input === 'minute') {
-    // alleen veld en bank opnieuw tekenen, zodat de schuif niet onder je vinger verdwijnt
-    state.ui[`min_${el.dataset.id}`] = el.value;
-    const box = document.querySelector('[data-lineup]');
-    if (box) box.innerHTML = lineupHtml(ctx(), el.dataset.id, Number(el.value));
-    return;
-  }
   if (el.form?.dataset.form === 'result' && el.name === 'voor') {
     // doelpuntregels volgen de eigen score; wat al was ingevuld blijft staan
     const box = el.form.querySelector('[data-goals]');
@@ -1222,6 +1252,17 @@ function onInput(e) {
 
 async function onChange(e) {
   const el = e.target;
+  if (el.dataset.change === 'lu-gast') {
+    const key = el.closest('[data-lu]').dataset.lu, gn = { ...lineupGasten(ctx(), key) }, v = el.value.trim();
+    if (v) gn[el.dataset.key] = v; else delete gn[el.dataset.key];
+    state.luGast[key] = gn;
+    // na het wisselen van veld tekenen, en de focus houden op het volgende naamveld (tab)
+    return setTimeout(() => {
+      const f = document.activeElement?.dataset.change === 'lu-gast' ? document.activeElement.dataset.key : null;
+      render();
+      if (f) document.querySelector(`[data-change="lu-gast"][data-key="${CSS.escape(f)}"]`)?.focus();
+    });
+  }
   if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
   if (el.dataset.change === 'toep-opt') {
     const t = state.toep; t.setup[el.name] = el.checked;

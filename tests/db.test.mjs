@@ -221,37 +221,51 @@ await fails(user(C, `select set_my_positions('SP', null)`), /1e en een 2e/);
 await fails(user(C, `select set_my_positions('CVL', 'K')`), /onbekende positie/);
 await fails(user(C, `update members set pos1 = 'K' where id = $1`, [mC]), /permission denied/);
 
-// ── Opstellingen: trainer concept/definitief, spelers zien alleen definitief; eigen opstelling alleen voor jezelf ──
+// ── Opstellingen: concept per coach, definitief (met wisselbeurt 1 en 2) voor iedereen; eigen opstelling alleen voor jezelf ──
 const per0 = JSON.stringify([{ K: mA, SP: mC, LB: gast }, null, { K: mA, SP: gast }, null]);
-await fails(user(C, `select save_team_lineup('w8', $1, true)`, [per0]), /alleen voor spelercoach/);
-await user(B, `select save_team_lineup('w8', $1, false)`, [per0]);
-assert.equal((await user(C, `select * from team_lineups`)).length, 0, 'concept: speler ziet niets');
-assert.equal((await user(B, `select * from team_lineups`)).length, 1, 'concept: trainer ziet het');
-await user(B, `select save_team_lineup('w8', $1, true)`, [per0]);
-assert.deepEqual((await user(C, `select periodes from team_lineups where wedstrijd_id = 'w8'`))[0].periodes[0], { K: mA, SP: mC, LB: gast }, 'definitief: iedereen');
-await user(B, `select save_team_lineup('w8', $1, true)`, [per0]); // nog een keer definitief: geen extra logregel
+const vol = JSON.stringify([{ K: mA, SP: mC, LB: gast }, { K: mA, SP: gast }, { K: mC }, null]);
+const gn = JSON.stringify({ [gast]: 'Piet' });
+await fails(user(C, `select save_lineup_concept('w8', $1, '{}')`, [per0]), /alleen voor spelercoach/);
+await fails(user(C, `select publish_lineup('w8', $1, '{}')`, [vol]), /alleen voor spelercoach/);
+await user(B, `select save_lineup_concept('w8', $1, $2)`, [per0, gn]);
+await user(B, `select save_lineup_concept('w8', $1, $2)`, [per0, gn]); // nog een keer: vervangt, geen tweede
+assert.equal((await user(C, `select * from lineup_concepts`)).length, 0, 'concept: speler ziet niets');
+await db.query(`update members set role = 'coach' where id = $1`, [mA]);
+await user(A, `select save_lineup_concept('w8', $1, '{}')`, [JSON.stringify([{ K: mC }, null, null, null])]); // een coach zelf staat niet in het veld
+assert.deepEqual((await user(B, `select member_id from lineup_concepts where wedstrijd_id = 'w8' order by member_id`)).map((r) => r.member_id).sort(), [mA, mB].sort(), 'coaches zien elkaars concept');
+await db.query(`update members set role = 'speler' where id = $1`, [mA]);
+assert.equal((await user(A, `select * from lineup_concepts`)).length, 0, 'weer speler: ziet geen concepten');
+await fails(user(B, `select publish_lineup('w8', $1, '{}')`, [per0]), /wisselbeurt 1 en 2/);
+await fails(user(B, `select publish_lineup('w8', $1, '{}')`, [JSON.stringify([{ K: mA }, { K: mC }, null, null])]), /wisselbeurt 1 en 2/);
+await fails(user(B, `select publish_lineup('w77', $1, '{}')`, [vol]), /onbekende wedstrijd/);
+await fails(user(B, `select save_lineup_concept('w77', $1, '{}')`, [per0]), /onbekende wedstrijd/);
+assert.equal((await user(C, `select * from team_lineups`)).length, 0, 'nog niets definitief: speler ziet niets');
+await user(B, `select publish_lineup('w8', $1, $2)`, [vol, gn]);
+assert.deepEqual((await user(C, `select periodes, gasten from team_lineups where wedstrijd_id = 'w8'`))[0], { periodes: JSON.parse(vol), gasten: { [gast]: 'Piet' } }, 'definitief: iedereen, met gastnaam');
+assert.deepEqual((await user(B, `select periodes from lineup_concepts where wedstrijd_id = 'w8' and member_id = $1`, [mB]))[0].periodes, JSON.parse(vol), 'definitief: eigen concept volgt mee');
 for (const [bad, re] of [
   [[{ K: mA }], /ongeldige opstelling/],
   [[null, null, null, null], /ongeldige opstelling/],
   [[{ X: mA }, null, null, null], /ongeldige opstelling/],
   [[{ K: 'robert' }, null, null, null], /ongeldige opstelling/],
   [[{ K: mA, SP: mA }, null, null, null], /twee keer/],
-  [[{ K: mB }, null, null, null], /alleen spelers/],      // spelercoach mag wel
   [[{ K: X }, null, null, null], /alleen spelers/],        // geen lid
-]) {
-  if (bad[0]?.K === mB) { await user(B, `select save_team_lineup('w9', $1, false)`, [JSON.stringify(bad)]); continue; }
-  await fails(user(B, `select save_team_lineup('w9', $1, false)`, [JSON.stringify(bad)]), re);
-}
-await fails(user(B, `select save_team_lineup('W9;', $1, false)`, [per0]), /onbekende wedstrijd/);
+]) await fails(user(B, `select save_lineup_concept('w9', $1, '{}')`, [JSON.stringify(bad)]), re);
+await user(B, `select save_lineup_concept('w9', $1, '{}')`, [JSON.stringify([{ K: mB }, null, null, null])]); // spelercoach mag in de opstelling
+for (const bad of [{ [mA]: 'Piet' }, { [gast]: '' }, { [gast]: ' Piet' }, { [gast]: 'x'.repeat(31) }, { [gast]: 3 }, ['Piet']])
+  await fails(user(B, `select save_lineup_concept('w9', $1, $2)`, [per0, JSON.stringify(bad)]), /ongeldige gastnamen/);
 await fails(user(B, `insert into team_lineups (wedstrijd_id, periodes) values ('w1', '[]')`), /permission denied/);
+await fails(user(B, `insert into lineup_concepts (wedstrijd_id, member_id, periodes) values ('w1', $1, '[]')`, [mB]), /permission denied/);
 assert.deepEqual((await db.query(`select action from audit_log where action like 'opstelling%' order by id`)).rows.map((r) => r.action), ['opstelling_definitief']);
-await user(C, `select save_my_lineup($1)`, [per0]);
-await user(C, `select save_my_lineup($1)`, [JSON.stringify([{ SP: mC }, null, null, null])]);
-assert.deepEqual((await user(C, `select periodes from my_lineups`))[0].periodes[0], { SP: mC }, 'eigen opstelling: laatste telt');
+await user(C, `select save_my_lineup($1, $2)`, [per0, gn]);
+await user(C, `select save_my_lineup($1, '{}')`, [JSON.stringify([{ SP: mC }, null, null, null])]);
+assert.deepEqual((await user(C, `select periodes, gasten from my_lineups`))[0], { periodes: [{ SP: mC }, null, null, null], gasten: {} }, 'eigen opstelling: laatste telt, wissels niet nodig');
+await fails(user(C, `select save_my_lineup($1, $2)`, [per0, JSON.stringify({ [gast]: '' })]), /ongeldige gastnamen/);
 assert.equal((await user(A, `select * from my_lineups`)).length, 0, 'eigen opstelling van een ander zie je niet');
 await fails(user(C, `select check_lineup('[]')`), /permission denied/);
+await fails(user(C, `select check_gasten('{}')`), /permission denied/);
 await db.query(`update members set role = 'coach' where id = $1`, [mA]);
-await fails(user(B, `select save_team_lineup('w9', $1, false)`, [per0]), /alleen spelers/);
+await fails(user(B, `select save_lineup_concept('w9', $1, '{}')`, [per0]), /alleen spelers/);
 await db.query(`update members set role = 'speler' where id = $1`, [mA]);
 
 // ── Kratjes: + en − door spelercoach/coach, alleen voor spelers ──

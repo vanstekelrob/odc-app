@@ -580,3 +580,4 @@ button.btn-opt:focus-visible { outline: 3px solid var(--blue); outline-offset: 2
 .btn.toep-toep { background: var(--red); border-color: var(--red); color: #fff; font-size: 1.25rem; font-weight: 800; letter-spacing: .04em; }
 .btn.toep-toep:disabled { opacity: .5; }
 .toep-cta { display: block; font-size: 1.25rem; color: var(--red); }
+.gast-namen { display: grid; gap: 10px; }
