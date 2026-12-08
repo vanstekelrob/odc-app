@@ -656,7 +656,9 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 .dt-pijlen { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0 4px; }
 .dt-sph { display: flex; align-items: center; justify-content: space-between; min-height: 24px; }
 .btn.link.dt-del { min-height: 24px; color: var(--muted); }
-.dt-cards { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); }
+/* kolommen via een klasse: de CSP (style-src 'self') blokkeert style="" in de HTML */
+.dt-cards.k3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.dt-cards.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .dt-cards.klein { gap: 5px; }
 .dt-cards.klein .dt-card { padding: 4px 4px 3px; border-radius: 12px; }
 .dt-cards.klein .dt-naam { font-size: .75rem; }

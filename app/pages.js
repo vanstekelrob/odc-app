@@ -712,7 +712,7 @@ function dartsBoard(c) {
       <div class="toep-mid"><b>Leg ${st.leg} · first to ${p.legs}</b><span class="muted small">${p.start} · ${p.uit === 'dubbel' ? 'double out' : 'straight out'}</span></div>
       <button class="btn ghost sm icon-only" data-action="darts-undo" aria-label="Laatste beurt ongedaan maken"${p.beurten.length ? '' : ' disabled'}>${icon('undo')}</button>
       <button class="btn ghost sm icon-only" data-action="darts-geluid" aria-label="Geluid ${d.setup.geluid ? 'uit' : 'aan'}zetten">${icon(d.setup.geluid ? 'sound' : 'mute')}</button></div>
-    <div class="dt-cards${st.spelers.length > 2 ? ' klein' : ''}" style="--n:${st.spelers.length <= 4 ? st.spelers.length : Math.ceil(st.spelers.length / 2)}">${st.spelers.map(card).join('')}</div>
+    <div class="dt-cards k${st.spelers.length <= 4 ? st.spelers.length : Math.ceil(st.spelers.length / 2)}${st.spelers.length > 2 ? ' klein' : ''}">${st.spelers.map(card).join('')}</div>
     <div class="dt-uit">${route ? `<span class="small muted">Uitgooien</span>${route.map((l) => `<b class="dt-seg">${l}</b>`).join('')}` : `<span class="small muted">${esc(aan.naam)} kan nog niet uit</span>`}</div>
     <div class="dt-inv"><span class="small muted ell">${esc(aan.naam)} gooit</span>${d.fout ? `<span class="dt-fout small" role="alert">${esc(d.fout)}</span>` : ''}<b class="num">${d.invoer || '0'}</b></div>
     <div class="dt-quick">${[26, 41, 45, 60, 100, 140, 180].map((n) => `<button class="btn ghost" data-action="darts-snel" data-v="${n}">${n}</button>`).join('')}<button class="btn ghost dt-bust" data-action="darts-bust">Bust</button></div>
