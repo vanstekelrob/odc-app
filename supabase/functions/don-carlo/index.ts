@@ -67,10 +67,20 @@ ${c.wedstrijden.map((w) => `${w.id} | ${w.datum} | ${w.tijd ?? '-'} | ${w.tegens
 }
 
 const TIMEOUT = 20000;
-async function gemini(tekst: string, c: Ctx) {
+// Modellen verdwijnen, zijn niet voor elke sleutel beschikbaar of struikelen over de functies: bij 400/404 het volgende proberen.
+const GEMINI_MODELS = [Deno.env.get('GEMINI_MODEL'), 'gemini-3.5-flash-lite', 'gemini-3.8-flash'].filter(Boolean) as string[];
+const GROQ_MODELS = [Deno.env.get('GROQ_MODEL'), 'openai/gpt-oss-120b', 'llama-3.3-70b-versatile', 'llama-3.1-8b-instant'].filter(Boolean) as string[];
+async function eerste<T>(models: string[], f: (m: string) => Promise<T>) {
+  let fout: unknown;
+  for (const m of models) {
+    try { return await f(m); }
+    catch (e) { fout = e; if (!/ 40[04]:/.test(String(e))) throw e; console.warn(String(e).slice(0, 200)); }
+  }
+  throw fout;
+}
+async function gemini(tekst: string, c: Ctx, model: string) {
   const key = Deno.env.get('GEMINI_API_KEY');
   if (!key) throw new Error('geen Gemini-sleutel');
-  const model = Deno.env.get('GEMINI_MODEL') ?? 'gemini-2.5-flash';
   const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
     method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
     headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
@@ -88,10 +98,9 @@ async function gemini(tekst: string, c: Ctx) {
   if (!call) throw new Error('Gemini gaf geen functie');
   return { actie: call.name, args: call.args ?? {}, model: `gemini:${model}` };
 }
-async function groq(tekst: string, c: Ctx) {
+async function groq(tekst: string, c: Ctx, model: string) {
   const key = Deno.env.get('GROQ_API_KEY');
   if (!key) throw new Error('geen Groq-sleutel');
-  const model = Deno.env.get('GROQ_MODEL') ?? 'llama-3.3-70b-versatile';
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST', signal: AbortSignal.timeout(TIMEOUT),
     headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
@@ -129,10 +138,10 @@ Deno.serve(async (req) => {
 
   const c = cleanCtx(body.context);
   let result;
-  try { result = await gemini(tekst, c); }
+  try { result = await eerste(GEMINI_MODELS, (m) => gemini(tekst, c, m)); }
   catch (e) {
     console.warn(String(e));
-    try { result = await groq(tekst, c); }
+    try { result = await eerste(GROQ_MODELS, (m) => groq(tekst, c, m)); }
     catch (e2) { console.error(String(e2)); return json({ error: 'Don Carlo is even niet bereikbaar. Probeer het later opnieuw of vul het zelf in.' }, 503); }
   }
   if (!NAMES.has(result.actie)) return json({ actie: 'niet_begrepen', args: { reden: 'Dat kan Don Carlo (nog) niet.' }, model: result.model, over });

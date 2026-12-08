@@ -801,7 +801,6 @@ const ACTIONS = {
     openDcSheet(plan);
   },
   'dc-mic': (el) => dcMic(el),
-  'dc-voorbeeld': (el) => { state.dc.tekst = el.dataset.t; const box = document.querySelector('[data-input="dc"]'); if (box) { box.value = el.dataset.t; box.focus(); } },
   'dc-afgelasten': async (el) => {
     const w = state.demo.wedstrijden.find((x) => x.id === el.dataset.id);
     const ok = await busy(el, async () => { must(await sb.rpc('match_cancel', { p_id: w.id, p_afgelast: true })); return true; });
@@ -1291,13 +1290,6 @@ function dcMic(btn) {
   dcRec = rec; btn.innerHTML = micLabel(true);
   try { rec.start(); } catch { dcRec = null; btn.innerHTML = micLabel(false); toast('Inspreken lukt nu niet; gebruik de microfoon op je toetsenbord.', true); }
 }
-const DC_VOORBEELDEN = [
-  ['Boete', 'Piet heeft bij de wedstrijd de bal over het hek geschoten'],
-  ['Uitslag ODC', 'We wonnen met 3-1, Piet twee keer, assist Klaas, en Klaas kreeg geel'],
-  ['Overige uitslag', 'UDI heeft van Zwaluw gewonnen met 4-1'],
-  ['Verplaatsen', 'De wedstrijd van zaterdag is verplaatst naar zondag 14:00'],
-  ['Afgelasten', 'De volgende wedstrijd is afgelast'],
-];
 function viewDonCarlo(c) {
   const d = state.dc;
   const vraag = c.canEdit ? `<div class="card dc-ask">
@@ -1308,9 +1300,7 @@ function viewDonCarlo(c) {
     </div>
     ${d.melding ? `<div class="card"><b>Don Carlo begreep het niet helemaal</b><p class="small m0">${esc(d.melding)}</p></div>` : ''}
     ${d.done ? `<div class="card between"><span class="small"><b>Gedaan via Don Carlo</b><br>${esc(d.done.samenvatting)}</span>
-      <button class="btn ghost sm" data-action="dc-undo">${icon('undo')}Ongedaan maken</button></div>` : ''}
-    <h2 class="list-title">Voorbeelden <span class="muted">tik om te gebruiken</span></h2>
-    <div class="list">${DC_VOORBEELDEN.map(([t, z]) => `<button class="row" data-action="dc-voorbeeld" data-t="${esc(z)}"><span class="grow"><span class="name">${esc(t)}</span><span class="muted small">${esc(z)}</span></span></button>`).join('')}</div>`
+      <button class="btn ghost sm" data-action="dc-undo">${icon('undo')}Ongedaan maken</button></div>` : ''}`
     : `<div class="card dc-intro"><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches en coaches kunnen hem iets laten doen.</p></div>`;
   const li = (items) => `<ul class="dc-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
   return `${pageHead('Don Carlo', 'Vraag aan', '#/')}

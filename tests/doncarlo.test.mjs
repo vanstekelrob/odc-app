@@ -108,7 +108,15 @@ const ask = async (body) => { const r = await handler(new Request('https://x/f',
 
 let [st, out] = await ask({ tekst: 'Piet te laat', context: { vandaag: '2026-12-08', teams: [], boetes: ['Te laat'], wedstrijden: [] } });
 assert.equal(st, 200); assert.equal(out.actie, 'boete'); assert.equal(out.args.speler, 'Piet'); assert.match(out.model, /^gemini/); assert.equal(calls.length, 1);
-gem = () => ({ status: 429, body: { error: 'quota' } });
+const gemOk = gem; calls = [];
+gem = (init) => calls.length === 1 ? { status: 404, body: { error: 'model weg' } } : gemOk(init);
+[st, out] = await ask({ tekst: 'Piet te laat' });
+assert.equal(st, 200); assert.match(out.model, /^gemini:gemini-3\.8/, 'model weg (404): volgend Gemini-model'); assert.equal(calls.length, 2);
+gem = () => ({ status: 429, body: { error: 'quota' } }); calls = [];
+const grqOk = grq; grq = (init) => calls.length === 2 ? { status: 404, body: {} } : grqOk(init);
+[st, out] = await ask({ tekst: 'Kees te laat' });
+assert.equal(calls.length, 3, 'limiet Gemini: geen tweede Gemini-model, Groq-model 404 → volgende'); assert.match(out.model, /^groq:llama-3\.3/);
+grq = grqOk;
 [st, out] = await ask({ tekst: 'Kees te laat' });
 assert.equal(st, 200); assert.match(out.model, /^groq/, 'limiet Gemini: Groq neemt over'); assert.equal(out.args.speler, 'Kees');
 delete env2.GEMINI_API_KEY; gem = () => { throw new Error('mag niet'); };
