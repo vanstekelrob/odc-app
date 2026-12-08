@@ -8,6 +8,7 @@ import { esc, icon, dShort, dLong, dDay, dMon, dMonth, daysBetween, euro, euro2 
 import { fullName, shortName } from './names.js';
 import * as S from './stats.js';
 import * as T from './toep.js';
+import { FINE_ROLES } from './doncarlo.js';
 
 // ───────── Secties en hun pagina's (de subnavigatie bovenaan, zoals in FM) ─────────
 export const SECTIONS = {
@@ -32,6 +33,9 @@ const sn = (c, k) => { const m = mem(c, k); return m ? shortName(m, c.members) :
 const av = (c, k, cls = 'sm') => c.avatar(mem(c, k) ?? { first_name: '?' }, cls);
 const known = (c) => (r) => c.byKey.has(r.key);
 const players = (c) => c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
+const STAF = ['spelercoach', 'coach', 'trainer'];
+// Boetepot en toepen: spelers, spelercoaches en coaches; trainers niet (Rob 2026-12-08).
+const kantineLeden = (c) => c.members.filter((m) => FINE_ROLES.includes(m.role));
 const teamShort = (t) => t.replace(/\s+O23-\d+$/, '');
 const POSTCODE = /^\d{4}\s?[A-Z]{2}\s+/; // '5404NH Uden' → 'Uden'
 const plaats = (w) => (w.locatie.plaats ?? w.locatie.naam ?? 'locatie volgt').replace(POSTCODE, '');
@@ -102,7 +106,9 @@ function matchRow(w, tag = 'div') {
 
 // Het veld (4-3-3) met de spelers op hun plek.
 // tiny: smal homepagevak, alleen foto of initialen (de naam staat in het label van het veld).
-function pitch(c, veld, { small = false, tiny = false } = {}) {
+// gn: namen van de gastplekken.
+function pitch(c, veld, { small = false, tiny = false, gn = {} } = {}) {
+  const sn = (c2, k) => lsn(c2, k, gn);
   const label = tiny ? `Opstelling: ${c.D.formatie.filter((p) => veld[p]).map((p) => sn(c, veld[p])).join(', ')}` : 'Opstelling';
   return `<div class="pitch${small || tiny ? ' small' : ''}${tiny ? ' tiny' : ''}" role="img" aria-label="${esc(label)}">
     <i class="pl-line"></i><i class="pl-circle"></i><i class="pl-box pl-top"></i><i class="pl-box pl-bot"></i>
@@ -167,7 +173,7 @@ function hubWedstrijden(c) {
     ${next || recent.length ? `<div class="list flat">${[...(next ? [next] : []), ...recent].map((w) => matchRow(w)).join('')}</div>` : '<p class="muted m0">Nog geen wedstrijden.</p>'}` }));
   if (next?.gepubliceerd) {
     p.push(panel({ href: `wedstrijd/${next.id}/opstelling`, title: 'Opstelling', more: 'Volledig', body: `
-      <p class="m0 small muted">Tegen ${esc(teamShort(next.tegenstander))} · 4-3-3</p>${pitch(c, next.basis, { small: true })}` }));
+      <p class="m0 small muted">Tegen ${esc(teamShort(next.tegenstander))} · 4-3-3</p>${pitch(c, next.basis, { small: true, gn: c.lu.team[next.id]?.gasten ?? {} })}` }));
   }
   return page(c, { sec: 'wedstrijden', active: 'wedstrijden', title: 'Wedstrijden', body: `<div class="panels">${p.join('')}</div>` });
 }
@@ -397,7 +403,7 @@ function pageMotm(c) {
 // Cijfers van één speler: gebruikt door Seizoen › Jezelf en de spelerskaart.
 function playerBlock(c, key) {
   const m = mem(c, key);
-  if (m?.role === 'coach') return empty('Coaches doen niet mee in de statistieken.', 'people');
+  if (m?.role === 'coach' || m?.role === 'trainer') return empty('Coaches en trainers doen niet mee in de statistieken.', 'people');
   const s = S.playerStats(c.D, key);
   const recent = S.played(c.D).filter((w) => w.selectie.includes(key)).slice(-6).reverse();
   return `${kpis([[s.selecties, 'Wedstr.'], [s.basis, 'Basis'], [s.invaller, 'Invaller'], [s.minuten, 'Minuten'],
@@ -543,17 +549,17 @@ function pageRijschema(c) {
 
 // ═════════ TEAM ═════════
 function hubTeam(c) {
-  const sel = players(c), staf = c.members.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
+  const sel = players(c), staf = c.members.filter((m) => STAF.includes(m.role));
   const p = [
     panel({ href: 'selectie', title: 'Selectie', wide: true, more: 'Alle spelers', body: `
       ${kpis([[sel.length, 'Spelers'], [staf.length, 'Staf'], [c.members.filter((m) => m.role === 'gast').length, 'Gastplekken']], 3)}
       <div class="avatars">${sel.slice(0, 10).map((m) => c.avatar(m, 'sm')).join('')}${sel.length > 10 ? `<span class="more-n">+${sel.length - 10}</span>` : ''}</div>` }),
-    panel({ href: 'selectie/staf', title: 'Staf', more: 'Staf', body: staf.length ? `<div class="list flat">${staf.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'coach' ? 'red' : 'blue', m.role === 'coach' ? 'Coach' : 'Spelercoach')}</div>`).join('')}</div>` : '<p class="muted m0">Nog geen staf.</p>' }),
+    panel({ href: 'selectie/staf', title: 'Staf', more: 'Staf', body: staf.length ? `<div class="list flat">${staf.map((m) => `<div class="row static">${c.avatar(m, 'sm')}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'spelercoach' ? 'blue' : 'red', ROLE[m.role])}</div>`).join('')}</div>` : '<p class="muted m0">Nog geen staf.</p>' }),
   ];
   return page(c, { sec: 'team', active: 'team', title: 'Team', body: `<div class="panels">${p.join('')}</div>` });
 }
 
-const ROLE = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
+const ROLE = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', trainer: 'Trainer', gast: 'Gast' };
 function listSelectie(c, tab = '') {
   const sort = c.ui.sel ?? 'naam';
   let body;
@@ -564,8 +570,8 @@ function listSelectie(c, tab = '') {
       <div class="list">${rows.map(({ m, s }) => `<a class="row" href="#/speler/${esc(m.username)}">${c.avatar(m)}<span class="grow"><span class="name">${esc(fullName(m))}</span>
         <span class="muted small num">${s.selecties} wed · ${s.goals} G · ${s.assists} A</span></span>${m.role === 'spelercoach' ? badge('blue', 'Spelercoach') : ''}${icon('chevron')}</a>`).join('')}</div>`;
   } else if (tab === 'staf') {
-    const staf = c.members.filter((m) => m.role === 'coach' || m.role === 'spelercoach');
-    body = staf.length ? `<div class="list">${staf.map((m) => `<a class="row" href="#/speler/${esc(m.username)}">${c.avatar(m)}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'coach' ? 'red' : 'blue', ROLE[m.role])}${icon('chevron')}</a>`).join('')}</div>`
+    const staf = c.members.filter((m) => STAF.includes(m.role));
+    body = staf.length ? `<div class="list">${staf.map((m) => `<a class="row" href="#/speler/${esc(m.username)}">${c.avatar(m)}<span class="grow name">${esc(fullName(m))}</span>${badge(m.role === 'spelercoach' ? 'blue' : 'red', ROLE[m.role])}${icon('chevron')}</a>`).join('')}</div>`
       : empty('Nog geen staf.', 'people');
   } else if (tab === 'gasten') {
     body = `<div class="list">${c.members.filter((m) => m.role === 'gast').map((m) => `<div class="row static">${c.avatar(m)}<span class="grow"><span class="name">${esc(m.first_name)}</span><span class="muted small">Naam per wedstrijd aan te passen</span></span></div>`).join('')}</div>
@@ -588,11 +594,11 @@ function hubKantine(c) {
   const pot = S.finePot(c.D);
   const order = S.crateOrder(c.D, players(c).map((m) => m.username), (k) => nm(c, k));
   const last = c.D.boetes.filter((b) => c.byKey.has(b.speler)).slice(-3).reverse().map((b) => S.fineOf(c.D, b));
-  const mine = pot.rows.find((r) => r.key === c.meKey), canFine = c.me.role === 'speler' || c.me.role === 'spelercoach';
+  const mine = pot.rows.find((r) => r.key === c.meKey), canFine = FINE_ROLES.includes(c.me.role);
   const tp = c.toep.potje;
   const p = [
     panel({ href: 'boetepot', title: 'Boetepot', red: true, wide: true, more: 'Stand', body: `
-      ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [canFine ? euro(mine?.totaal ?? 0) : '–', canFine ? 'Jij staat op' : 'Jij (coach)']], 2)}
+      ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [canFine ? euro(mine?.totaal ?? 0) : '–', canFine ? 'Jij staat op' : 'Jij (trainer)']], 2)}
       <ol class="top3">${pot.rows.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${euro(r.totaal)}</b></li>`).join('')}</ol>` }),
     panel({ href: 'kratjes', title: 'Kratjes', more: 'Volgorde', body: order.length ? `
       <p class="m0 small muted">Aan de beurt</p><div class="who big">${av(c, order[0].key, '')}<b class="ell">${esc(nm(c, order[0].key))}</b></div>
@@ -614,25 +620,25 @@ function pageBoetepot(c, tab = '') {
   let body;
   if (tab === '') {
     const fined = new Set(pot.rows.map((r) => r.key));
-    const rows = [...pot.rows.filter(known(c)), ...players(c).filter((m) => !fined.has(m.username)).map((m) => ({ key: m.username, totaal: 0, aantal: 0, rank: null }))];
+    const rows = [...pot.rows.filter(known(c)), ...kantineLeden(c).filter((m) => !fined.has(m.username)).map((m) => ({ key: m.username, totaal: 0, aantal: 0, rank: null }))];
     body = `<div class="card pot"><span class="kicker-dark">In de pot</span><b class="pot-total num">${euro(pot.totaal)}</b>
         <span class="muted small">${plural(pot.aantal, 'boete', 'boetes')} dit seizoen</span></div>
       ${editBar(c, fineBtn(c))}
       ${rows.length ? `<div class="list pot-list">${rows.map((r) => `<a class="row pot-row${r.rank && r.rank <= 3 && r.totaal ? ` p${r.rank}` : ''}${r.key === c.meKey ? ' hl' : ''}" href="#/boetepot/${esc(r.key)}">
         ${r.totaal ? rk(r.rank) : '<span class="rk">–</span>'}${av(c, r.key)}<span class="grow"><span class="name">${esc(nm(c, r.key))}</span><span class="muted small">${r.aantal ? plural(r.aantal, 'boete', 'boetes') : 'Nog geen boetes'}</span></span>
         <b class="num">${euro(r.totaal)}</b>${icon('chevron')}</a>`).join('')}</div>` : empty('Nog geen spelers.', 'euro')}
-      <p class="muted small">Tik op een speler om te zien welke boetes hij kreeg en van wie. Alleen spelers en spelercoaches krijgen boetes.</p>`;
+      <p class="muted small">Tik op een speler om te zien welke boetes hij kreeg en van wie. Spelers, spelercoaches en coaches krijgen boetes; trainers niet.</p>`;
   } else if (tab === 'lijst') {
     // Spelercoach/coach past de lijst aan (Rob 2026-12-07); al uitgedeelde boetes houden hun naam en bedrag.
     body = `${editBar(c, `<button class="btn primary sm" data-action="ft-edit">${icon('plus')}Boete toevoegen</button>`)}
       ${tbl([['Boete', 'wide'], ['Bedrag', 'n'], ...(c.canEdit ? [['<span class="sr-only">Wijzigen</span>', 'n']] : [])], c.D.boetelijst.map((b) => ({ cells: [
         [`${esc(b.naam)}${b.kaart ? ` <span class="kc ${b.kaart}" title="Automatisch bij een ${b.kaart === 'geel' ? 'gele' : 'rode'} kaart"></span>` : ''}`, 'wide'], [euro2(b.bedrag), 'n b'],
         ...(c.canEdit ? [[`<button class="btn ghost sm" data-action="ft-edit" data-id="${esc(b.id)}" aria-label="${esc(b.naam)} wijzigen">${icon('edit')}</button>`, 'n']] : [])] })))}
-      <p class="muted small">Alleen spelers en spelercoaches kunnen een boete krijgen; coaches en gastplekken niet. Boetes met een kaartje gaan automatisch bij een gele of rode kaart.${c.canEdit ? ' Een wijziging geldt voor nieuwe boetes; al uitgedeelde boetes houden hun bedrag.' : ''}</p>`;
+      <p class="muted small">Spelers, spelercoaches en coaches kunnen een boete krijgen; trainers en gastplekken niet. Boetes met een kaartje gaan automatisch bij een gele of rode kaart.${c.canEdit ? ' Een wijziging geldt voor nieuwe boetes; al uitgedeelde boetes houden hun bedrag.' : ''}</p>`;
   } else if (c.byKey.has(tab)) {
     const key = tab, row = pot.rows.find((r) => r.key === key);
     const list = c.D.boetes.filter((b) => b.speler === key).map((b) => S.fineOf(c.D, b)).reverse();
-    const m = mem(c, key), isPlayer = m && (m.role === 'speler' || m.role === 'spelercoach');
+    const m = mem(c, key), isPlayer = m && FINE_ROLES.includes(m.role);
     body = `<div class="card hero">${av(c, key, 'lg')}<div><span class="kicker-dark">Boetes</span><b>${esc(nm(c, key))}</b>
         <span class="muted small">${row ? `${euro(row.totaal)} · ${plural(row.aantal, 'boete', 'boetes')} · plek ${row.rank} in de stand` : 'Nog geen boetes'}</span></div></div>
       ${isPlayer ? editBar(c, fineBtn(c, key)) : ''}
@@ -665,7 +671,7 @@ const LIMIET_LABEL = (n) => (n ? String(n) : 'Geen');
 const turven = (n) => (n ? `<span class="turf" aria-hidden="true">${'<s>||||</s> '.repeat(Math.floor(n / 5))}${'|'.repeat(n % 5)}</span>` : '');
 function toepSetup(c) {
   const t = c.toep, namen = t.setup.namen;
-  const recent = [...new Set(players(c).map((m) => m.first_name))]
+  const recent = [...new Set(kantineLeden(c).map((m) => m.first_name))]
     .filter((n) => !namen.some((x) => x.toLowerCase() === n.toLowerCase())).slice(0, 16);
   return `<div class="card">${h2(`Spelers (${namen.length}/${T.MAX_SPELERS})`)}
       ${namen.length ? `<ol class="list toep-seats">${namen.map((n, i) => `<li class="row static"><span class="pos num">${i + 1}</span><span class="grow name">${esc(n)}</span>
@@ -728,7 +734,7 @@ function pageToepen(c, tab = '') {
 }
 // Speler toevoegen tijdens een potje: begint op 0 strafpunten en 0 in het kleine spelersklassement.
 export function toepJoinSheet(c) {
-  const p = c.toep.potje, team = [...new Set(players(c).map((m) => m.first_name))].filter((n) => !p.spelers.some((s) => s.naam.toLowerCase() === n.toLowerCase())).slice(0, 16);
+  const p = c.toep.potje, team = [...new Set(kantineLeden(c).map((m) => m.first_name))].filter((n) => !p.spelers.some((s) => s.naam.toLowerCase() === n.toLowerCase())).slice(0, 16);
   return `<div class="sheet-body"><div class="sheet-head"><div class="grow"><h2>Speler toevoegen</h2><div class="muted small">Doet mee vanaf nu en begint op 0.</div></div></div>
     <form data-form="toep-join" class="toep-add" novalidate><label class="sr-only" for="toep-join-naam">Naam</label>
       <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
@@ -833,8 +839,20 @@ export const WIDGETS = {
     render: (c) => listRows(S.played(c.D).slice(-8).reverse().map((w) => `<li><span class="grow ell">${esc(teamShort(w.tegenstander))}</span><b class="num">${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}</b>${formChips([S.result(w)])}</li>`)) },
   vorm: { title: 'Vorm', hub: 'wedstrijden', sizes: ['klein'], desc: 'De laatste vijf uitslagen (W, G, V)',
     render: (c) => mini('Vorm', `<span class="vorm">${S.record(c.D).vorm.slice(-5).map((x) => `<i class="${x}">${x}</i>`).join('')}</span>`) },
-  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot', 'hoog'], desc: 'Het veld met de opstelling van de volgende wedstrijd (hoog: met foto of initialen)',
-    render: (c, size) => { const w = S.nextMatch(c.D); return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, size === 'hoog' ? { tiny: true } : { small: true })}` : null; } },
+  // Twee keuzes (Rob 2026-12-08): de definitieve opstelling van de coaches voor de volgende wedstrijd, of je eigen opgeslagen opstelling.
+  opstelling: { title: 'Opstelling', hub: 'wedstrijden', sizes: ['groot', 'hoog'], desc: 'Wedstrijdopstelling van de coaches of je eigen opstelling (hoog: met foto of initialen)',
+    keuze: (c) => [['homeLu', c.ui.homeLu === 'eigen' ? 'eigen' : 'wedstrijd'], [['wedstrijd', 'Wedstrijd'], ['eigen', 'Eigen']]],
+    href: (c) => { const w = S.nextMatch(c.D); return c.ui.homeLu === 'eigen' ? 'opstelling' : w ? `wedstrijd/${w.id}/opstelling` : 'wedstrijden'; },
+    render: (c, size) => {
+      const opt = size === 'hoog' ? { tiny: true } : { small: true };
+      if (c.ui.homeLu === 'eigen') {
+        return c.lu.mine ? `<p class="m0 small muted">Jouw eigen opstelling</p>${pitch(c, S.periodAt(c.lu.mine, 0), { ...opt, gn: c.lu.mineGasten ?? {} })}`
+          : '<span class="w-empty">Je hebt nog geen eigen opstelling opgeslagen.</span>';
+      }
+      const w = S.nextMatch(c.D);
+      return w?.gepubliceerd ? `<p class="m0 small muted">Tegen ${esc(teamShort(w.tegenstander))} · ${esc(dShort(w.datum))}</p>${pitch(c, w.basis, { ...opt, gn: c.lu.team[w.id]?.gasten ?? {} })}`
+        : `<span class="w-empty">${w ? 'De coaches hebben de opstelling nog niet definitief gemaakt.' : 'Geen volgende wedstrijd.'}</span>`;
+    } },
   competitie: { title: 'Competitiestand', hub: 'statistieken', sizes: ['groot', 'hoog', 'klein'], desc: 'De stand; ODC gemarkeerd',
     render: (c, size) => { const st = S.standings(c.D), odc = st.find((t) => t.team === c.D.odc), bij = S.standDate(c.D);
       if (size === 'klein') return mini('Stand', `${odc.pos}e`, `${odc.p} punten`);
@@ -916,41 +934,43 @@ export function resolveHome(c, saved) {
   return out;
 }
 
-function widget(c, key, i, editing) {
+function widget(c, key, i, home) {
   const w = WIDGETS[key], size = SLOTS[i];
   const r = w.render(c, size);
   const inner = r === null ? `<span class="w-empty">${size === 'klein' ? 'Nog leeg' : 'Nog niets ingevuld'}</span>`
     : r?.klein ? `<span class="k-label">${esc(r.label)}</span><span class="k-value">${r.value}</span><span class="k-sub">${r.sub}</span>`
       : r;
   const head = size === 'klein' ? '' : `<span class="w-h">${esc(w.title)}</span>`;
-  const pick = editing ? `<button class="w-pick" data-action="widget-pick" data-slot="${i}" aria-label="Kies de inhoud van ${esc(SLOT_LABEL[i].toLowerCase())}">${icon('edit')}<span>Wijzig</span></button>` : '';
-  return `<div class="w w-${size}${w.red ? ' red' : ''}${editing ? ' editing' : ''}">
-    ${w.hub ? `<a class="w-link" href="#/${w.href ?? w.hub}"${editing ? ' tabindex="-1" aria-hidden="true"' : ''}>` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
+  const href = typeof w.href === 'function' ? w.href(c) : w.href ?? w.hub;
+  const pick = widgetMenu(c, i, home);
+  if (w.keuze) { // keuzeknoppen kunnen niet in de link: kop en knoppen erboven, de inhoud is de link
+    const [[k, cur], opts] = w.keuze(c);
+    const sw = `<div class="w-sw" role="group" aria-label="${esc(w.title)}">${opts.map(([v, l]) => `<button aria-pressed="${cur === v}" data-action="ui" data-k="${k}" data-v="${v}">${esc(l)}</button>`).join('')}</div>`;
+    return `<div class="w w-${size} w-col">${head}${sw}
+      <a class="w-link" href="#/${href}"><div class="w-b">${inner}</div></a>${pick}</div>`;
+  }
+  return `<div class="w w-${size}${w.red ? ' red' : ''}">
+    ${w.hub ? `<a class="w-link" href="#/${href}">` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
 }
 
 export function portaal(c) {
   const home = resolveHome(c, c.home);
   return `<h1 class="sr-only">Home</h1>
     ${needsPositions(c) ? `<a class="pinned" href="#/profiel">${icon('field')}<span class="grow"><b>Kies je posities</b><span class="small">Geef in je profiel je 1e en 2e positie op; daarmee begint de opstelling.</span></span></a>` : ''}
-    <div class="portal">${home.map((k, i) => widget(c, k, i, c.editHome)).join('')}</div>
-    <div class="portal-foot">${c.editHome
-      ? '<button class="btn primary" data-action="home-edit">Klaar</button><button class="btn ghost" data-action="home-reset">Standaard herstellen</button>'
-      : `<button class="btn ghost sm" data-action="home-edit">${icon('grid')}Indeling aanpassen</button>`}</div>`;
+    <div class="portal">${home.map((k, i) => widget(c, k, i, home)).join('')}</div>`;
 }
 
 // Keuzelijst voor één vak, gegroepeerd per hub.
-export function chooser(c, slot) {
-  const size = SLOTS[slot], home = resolveHome(c, c.home);
+// Pijltje met keuzelijst per vak (Rob 2026-12-08, i.p.v. "Indeling aanpassen"): een gewone <select>, op de telefoon de eigen kiezer.
+function widgetMenu(c, slot, home) {
+  const size = SLOTS[slot];
   const opts = Object.entries(WIDGETS).filter(([, w]) => w.sizes.includes(size) && (!w.editOnly || c.canEdit));
   const groups = [...HUB_ORDER, null].map((h) => [h, opts.filter(([, w]) => w.hub === h)]).filter(([, l]) => l.length);
-  return `<div class="sheet-body">
-    <div class="sheet-head"><div class="grow"><h2>Kies inhoud</h2><div class="muted small">${esc(SLOT_LABEL[slot])}</div></div></div>
-    ${groups.map(([h, l]) => `<div><h3 class="list-title">${esc(h ? SECTIONS[h].title : 'Overig')}</h3><div class="list">${l.map(([k, w]) => {
+  return `<label class="w-menu">${icon('down')}<span class="sr-only">Kies de inhoud van ${esc(SLOT_LABEL[slot].toLowerCase())}</span>
+    <select data-change="widget-set" data-slot="${slot}">${groups.map(([h, l]) => `<optgroup label="${esc(h ? SECTIONS[h].title : 'Overig')}">${l.map(([k, w]) => {
       const cur = home[slot] === k, elsewhere = !cur && home.includes(k);
-      return `<button class="row" data-action="widget-set" data-slot="${slot}" data-key="${k}"${elsewhere ? ' disabled' : ''} aria-pressed="${cur}">
-        <span class="grow"><span class="name">${esc(w.title)}</span><span class="muted small">${elsewhere ? 'staat al op je homepage' : esc(w.desc)}</span></span>${cur ? icon('check') : ''}</button>`;
-    }).join('')}</div></div>`).join('')}
-    <button class="btn link" data-action="sheet-close">Sluiten</button></div>`;
+      return `<option value="${k}"${cur ? ' selected' : ''}${elsewhere ? ' disabled' : ''}>${esc(w.title)}${elsewhere ? ' (staat al op je homepage)' : ''}</option>`;
+    }).join('')}</optgroup>`).join('')}</select></label>`;
 }
 
 // ═════════ MEER (alle secties, zoals het zijmenu van FM) ═════════

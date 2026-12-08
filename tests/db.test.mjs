@@ -178,8 +178,8 @@ assert.equal((await user(X, `select * from attendance`)).length, 0, 'geen teamli
 // ── Agenda: iedereen leest, alleen spelercoach/coach schrijft; aanwezigheid tot het begin ──
 const morgen = (await db.query(`select (current_date + 1)::text d`)).rows[0].d;
 const later = (await db.query(`select (current_date + 15)::text d`)).rows[0].d;
-await fails(user(C, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach en coach/);
-await fails(user(X, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach en coach/);
+await fails(user(C, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach, coach en trainer/);
+await fails(user(X, `select activity_add('training', 'Training', $1, '20:00', 'Sportpark', null)`, [morgen]), /alleen voor spelercoach, coach en trainer/);
 await fails(as('anon', null, `select activity_add('training', 'Training', $1, '20:00', null, null)`, [morgen]), /permission denied/);
 await fails(user(B, `select activity_add('wedstrijd', 'X', $1, null, null, null)`, [morgen]), /Training of Overig/);
 await fails(user(B, `select activity_add('overig', '  ', $1, null, null, null)`, [morgen]), /titel ontbreekt/);
@@ -396,6 +396,17 @@ await fails(user(B, `select fine_add($1, 'b3')`, [gast]), /alleen voor spelers/)
 const f1 = (await user(B, `select fine_add($1, 'b3') id`, [mA]))[0].id;
 await user(B, `select fine_add($1, 'b9')`, [mA]);
 await user(B, `select fine_add($1, 'b1')`, [mC]);
+// Trainer (Rob 2026-12-08): zelfde rechten als de coach, maar geen boetes; coaches wel.
+const auditVoor = (await db.query(`select max(id) m from audit_log`)).rows[0].m;
+await user(A, `select admin_set_role($1, 'trainer')`, [mC]);
+const ft = (await user(C, `select fine_add($1, 'b1') id`, [mA]))[0].id; // trainer deelt uit
+await fails(user(B, `select fine_add($1, 'b1')`, [mC]), /alleen voor spelers, spelercoaches en coaches/);
+assert.equal((await user(C, `select can_edit() ok`))[0].ok, true, 'trainer mag bewerken');
+await user(A, `select admin_set_role($1, 'coach')`, [mC]);
+const fc = (await user(B, `select fine_add($1, 'b1') id`, [mC]))[0].id; // coach krijgt een boete
+await db.query(`delete from fines where id in ($1, $2)`, [ft, fc]);
+await db.query(`delete from audit_log where id > $1`, [auditVoor]); // het logboek verderop telt zonder deze proef
+await user(A, `select admin_set_role($1, 'speler')`, [mC]);
 assert.deepEqual((await user(C, `select naam, bedrag::float b from fines where member_id = $1 order by id`, [mA])).map((r) => [r.naam, r.b]),
   [['Geel', 10], ['Bal over het hek (wedstrijd)', 7.5]], 'naam en bedrag vastgelegd');
 await db.query(`update fine_types set bedrag = 12 where id = 'b3'`);

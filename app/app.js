@@ -6,10 +6,10 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
-import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
+import { sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
-import { planFor, contextFor } from './doncarlo.js';
+import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
@@ -18,7 +18,7 @@ const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
 const USERNAME = /^[a-z0-9._-]{3,20}$/;
 const MIN_PASSWORD = 8;
-const ROLE_LABEL = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', gast: 'Gast' };
+const ROLE_LABEL = { speler: 'Speler', spelercoach: 'Spelercoach', coach: 'Coach', trainer: 'Trainer', gast: 'Gast' };
 const MEMBER_COLS = 'id,user_id,username,role,is_admin,first_name,infix,last_name,nickname,photo_path,must_change_password,archived_at,created_at,is_hidden,pos1,pos2';
 
 const state = {
@@ -30,7 +30,6 @@ const state = {
   demo: structuredClone(DEMO), // voorbeelddata; reageren en stemmen veranderen alleen deze kopie (niet opgeslagen)
   ui: {},                   // filters en tabbladen van de pagina's
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
-  editHome: false,
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
   oauthError: null,         // foutmelding na terugkomst van Google
@@ -82,7 +81,7 @@ function avatar(m, cls = '') {
   const url = m?.photo_path && state.photoUrls.get(m.photo_path);
   return `<span class="avatar ${cls}">${url ? `<img src="${esc(url)}" alt="">` : esc(avatarLetters(m))}</span>`;
 }
-const roleBadge = (m) => `<span class="badge ${m.role === 'coach' ? 'red' : m.role === 'gast' ? 'grey' : 'blue'}">${ROLE_LABEL[m.role]}</span>`;
+const roleBadge = (m) => `<span class="badge ${m.role === 'coach' || m.role === 'trainer' ? 'red' : m.role === 'gast' ? 'grey' : 'blue'}">${ROLE_LABEL[m.role]}</span>`;
 
 // Profielfoto verkleinen in de browser (max 512 px, JPEG): klein opslaan en geen EXIF/locatie meesturen.
 async function resizePhoto(file, max = 512) {
@@ -335,8 +334,8 @@ function ctx() {
   for (const g of members) { const n = g.role === 'gast' && g.first_name.match(/(\d+)$/)?.[1]; if (n) byKey.set(`gast:${n}`, g); }
   return {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
-    canEdit: state.me.role === 'spelercoach' || state.me.role === 'coach', isAdmin: state.me.is_admin,
-    ui: state.ui, home: state.home, editHome: state.editHome, read: state.read, today: localDate(),
+    canEdit: ['spelercoach', 'coach', 'trainer'].includes(state.me.role), isAdmin: state.me.is_admin,
+    ui: state.ui, home: state.home, read: state.read, today: localDate(),
     lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep,
   };
 }
@@ -348,7 +347,6 @@ function render() {
   const [a = '', b] = r;
   const c = ctx();
   let html; let tab = 'meer'; let after = null;
-  if (a !== '') state.editHome = false;
   if (a === '') { html = portaal(c); tab = 'home'; }
   else if (a === 'meer') html = viewMenu(c);
   else if (a === 'profiel') html = viewProfile();
@@ -463,7 +461,7 @@ function viewAdminMembers() {
     .filter((m) => (f === 'gearchiveerd' ? m.archived_at : !m.archived_at))
     .filter((m) => (f === 'alle' || f === 'gearchiveerd' ? true : f === 'admin' ? m.is_admin : m.role === f))
     .filter((m) => !q || `${fullName(m)} ${m.username}`.toLowerCase().includes(q));
-  const chips = [['alle', 'Alle'], ['speler', 'Speler'], ['spelercoach', 'Spelercoach'], ['coach', 'Coach'], ['admin', 'Admin'], ['gearchiveerd', 'Gearchiveerd']]
+  const chips = [['alle', 'Alle'], ['speler', 'Speler'], ['spelercoach', 'Spelercoach'], ['coach', 'Coach'], ['trainer', 'Trainer'], ['admin', 'Admin'], ['gearchiveerd', 'Gearchiveerd']]
     .map(([k, l]) => `<button aria-pressed="${f === k}" data-action="admin-filter" data-filter="${k}">${l}</button>`).join('');
   const rows = people.map((m) => `
     <button class="row" data-action="member-open" data-id="${m.id}">${avatar(m)}
@@ -482,7 +480,7 @@ function openMemberSheet(id, tempPassword = null) {
   const m = memberById(id);
   if (!m) { sheet.close(); return; }
   const self = m.id === state.me.id;
-  const roleOpts = ['speler', 'spelercoach', 'coach'].map((r) => `<option value="${r}"${m.role === r ? ' selected' : ''}>${ROLE_LABEL[r]}</option>`).join('');
+  const roleOpts = ['speler', 'spelercoach', 'coach', 'trainer'].map((r) => `<option value="${r}"${m.role === r ? ' selected' : ''}>${ROLE_LABEL[r]}</option>`).join('');
   const pw = tempPassword ? `
     <div class="card highlight">
       <b>Tijdelijk wachtwoord</b>
@@ -821,14 +819,6 @@ const ACTIONS = {
   'note-read': (el) => { markRead([el.dataset.id]); location.hash = el.getAttribute('href'); },
   'notes-read': () => { markRead(notifications(ctx()).map((n) => n.id)); render(); },
   // ── Homepage-indeling ──
-  'home-edit': () => { state.editHome = !state.editHome; render(); },
-  'home-reset': (el) => saveHome(el, null, 'Standaardindeling hersteld'),
-  'widget-pick': (el) => { sheet.innerHTML = chooser(ctx(), Number(el.dataset.slot)); if (!sheet.open) sheet.showModal(); },
-  'widget-set': (el) => {
-    const home = resolveHome(ctx(), state.home);
-    home[Number(el.dataset.slot)] = el.dataset.key;
-    return saveHome(el, home, 'Opgeslagen');
-  },
   'admin-filter': (el) => { state.adminFilter = el.dataset.filter; render(); },
   'member-open': (el) => openMemberSheet(el.dataset.id),
   'sheet-close': () => sheet.close(),
@@ -1037,7 +1027,7 @@ function toepFinish() {
 // Boete uitdelen: speler en boete uit de boetelijst (naam en bedrag legt de database vast).
 function openFineSheet(key, type = null) {
   const c = ctx();
-  const spelers = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
+  const spelers = c.members.filter((m) => FINE_ROLES.includes(m.role));
   sheet.innerHTML = `<div class="sheet-body">
     <div class="sheet-head"><div class="grow"><h2>Boete uitdelen</h2><div class="muted small">Komt meteen in de pot en in het logboek.</div></div></div>
     <form data-form="fine" novalidate>
@@ -1310,7 +1300,7 @@ function viewDonCarlo(c) {
     ${d.melding ? `<div class="card"><b>Don Carlo begreep het niet helemaal</b><p class="small m0">${esc(d.melding)}</p></div>` : ''}
     ${d.done ? `<div class="card between"><span class="small"><b>Gedaan via Don Carlo</b><br>${esc(d.done.samenvatting)}</span>
       <button class="btn ghost sm" data-action="dc-undo">${icon('undo')}Ongedaan maken</button></div>` : ''}`
-    : `<div class="card dc-intro"><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches en coaches kunnen hem iets laten doen.</p></div>`;
+    : `<div class="card dc-intro"><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches, coaches en trainers kunnen hem iets laten doen.</p></div>`;
   const li = (items) => `<ul class="dc-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
   return `${pageHead('Don Carlo', 'Vraag aan', '#/')}
     ${vraag}
@@ -1319,7 +1309,7 @@ function viewDonCarlo(c) {
       ${li(['Een <b>boete</b> uitdelen aan een speler, uit de boetelijst.', 'De <b>uitslag van ODC</b> invullen, met doelpunten, assists en kaarten.',
         'Een <b>overige uitslag</b> in de competitie invullen; de stand rekent zichzelf door.', 'Een wedstrijd van ODC <b>verplaatsen</b> (datum, tijd of locatie) of <b>afgelasten</b>.'])}
       <h2 class="list-title">Limieten</h2>
-      ${li(['Alleen <b>spelercoaches en coaches</b> kunnen Don Carlo iets laten doen.', '<b>Eén opdracht</b> per keer, hoogstens <b>300 tekens</b>.',
+      ${li(['Alleen <b>spelercoaches, coaches en trainers</b> kunnen Don Carlo iets laten doen.', '<b>Eén opdracht</b> per keer, hoogstens <b>300 tekens</b>.',
         'Hoogstens <b>40 vragen per 24 uur</b> per persoon.', 'Hij <b>slaat niets op</b> zonder jouw OK: hij vult het formulier in, jij controleert en drukt op Opslaan.',
         'Twijfelt hij over een naam of boete, dan kies je zelf. Alles kun je achteraf gewoon met de knoppen wijzigen.', 'Vragen beantwoorden (zoals "wie is topscorer?") kan hij nog niet.'])}
       <h2 class="list-title">Privacy</h2>
@@ -1390,6 +1380,11 @@ async function onChange(e) {
       render();
       if (f) document.querySelector(`[data-change="lu-gast"][data-key="${CSS.escape(f)}"]`)?.focus();
     });
+  }
+  if (el.dataset.change === 'widget-set') {
+    const home = resolveHome(ctx(), state.home);
+    home[Number(el.dataset.slot)] = el.value;
+    return saveHome(el, home, 'Opgeslagen');
   }
   if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
   if (el.dataset.change === 'toep-opt') {

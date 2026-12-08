@@ -17,7 +17,8 @@ function lev(a, b) {
 const near = (q, s) => q.length >= 3 && s.length >= 3 && lev(q, s) <= (Math.max(q.length, s.length) > 5 ? 2 : 1);
 
 // Het ene lid dat bij een gezegde naam past, of null (niet gevonden of twijfel tussen meer leden).
-export function findMember(name, members, keyOf) {
+// ok: wie mag (standaard spelers, spelercoaches en gastplekken; bij een boete ook coaches).
+export function findMember(name, members, keyOf, ok = (m) => m.role !== 'coach' && m.role !== 'trainer') {
   const q = norm(name);
   if (!q) return null;
   const gast = q.match(/^gast ?(\d)$/);
@@ -31,7 +32,7 @@ export function findMember(name, members, keyOf) {
     if (q.length >= 3 && [first, nick].some((n) => n && n.startsWith(q))) return 3;
     return 9;
   };
-  const scored = members.filter((m) => m.role !== 'coach').map((m) => [score(m), m]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]);
+  const scored = members.filter(ok).map((m) => [score(m), m]).filter(([s]) => s < 9).sort((a, b) => a[0] - b[0]);
   if (!scored.length || (scored[1] && scored[1][0] === scored[0][0])) return null;
   return keyOf(scored[0][1]);
 }
@@ -62,11 +63,13 @@ export function findFines(name, list) {
 }
 
 // Van het antwoord van Don Carlo naar wat er in het formulier moet. notes: wat de coach zelf moet nakijken.
+// Wie een boete kan krijgen (Rob 2026-12-08: coaches wel, trainers niet).
+export const FINE_ROLES = ['speler', 'spelercoach', 'coach'];
 export function planFor(res, { D, members, keyOf, today }) {
   const a = res?.args ?? {}, notes = [];
-  const who = (n, rol = 'speler') => {
+  const who = (n, rol = 'speler', ok) => {
     if (n == null || n === '') return null;
-    const k = findMember(n, members, keyOf);
+    const k = findMember(n, members, keyOf, ok);
     if (!k) notes.push(`"${n}" niet (zeker) gevonden: kies de ${rol} zelf.`);
     return k;
   };
@@ -76,7 +79,7 @@ export function planFor(res, { D, members, keyOf, today }) {
   const time = (s) => (/^\d{1,2}:\d{2}$/.test(s ?? '') ? s.padStart(5, '0') : null);
   switch (res?.actie) {
     case 'boete': {
-      const speler = who(a.speler);
+      const speler = who(a.speler, 'speler', (m) => FINE_ROLES.includes(m.role));
       const fits = findFines(a.boete, D.boetelijst);
       if (!fits.length) notes.push(`Boete "${a.boete ?? ''}" staat niet in de boetelijst: kies de boete zelf.`);
       else if (fits.length > 1) notes.push(`Kies welke: ${fits.map((b) => b.naam).join(' of ')}.`);

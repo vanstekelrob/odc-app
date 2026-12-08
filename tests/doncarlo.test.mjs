@@ -9,7 +9,7 @@ import { findMember, findTeam, findFines, planFor, contextFor } from '../app/don
 const M = (username, first_name, last_name, extra = {}) => ({ username, first_name, last_name, infix: null, nickname: null, role: 'speler', ...extra });
 const members = [
   M('piet', 'Piet', 'Akkers'), M('joris', 'Joris', 'Bakker'), M('daan_b', 'Daan', 'Bos'), M('daan_v', 'Daan', 'Vos'),
-  M('kees', 'Cornelis', 'Dekker', { nickname: 'Kees' }), M('coach', 'Henk', 'Coach', { role: 'coach' }),
+  M('kees', 'Cornelis', 'Dekker', { nickname: 'Kees' }), M('coach', 'Henk', 'Coach', { role: 'coach' }), M('trainer', 'Ton', 'Trainer', { role: 'trainer' }),
   { username: null, first_name: 'Gast 1', role: 'gast' },
 ];
 const keyOf = (m) => m.username ?? `gast:${m.first_name.match(/(\d+)$/)[1]}`;
@@ -25,6 +25,7 @@ assert.equal(findMember('daan v', members, keyOf), 'daan_v', 'voornaam + letter'
 assert.equal(findMember('gast 1', members, keyOf), 'gast:1');
 assert.equal(findMember('gast 2', members, keyOf), null);
 assert.equal(findMember('Henk', members, keyOf), null, 'coach speelt niet');
+assert.equal(findMember('Ton', members, keyOf), null, 'trainer speelt niet');
 assert.equal(findMember('Xyz', members, keyOf), null);
 assert.equal(findMember('', members, keyOf), null);
 
@@ -53,6 +54,8 @@ const D = { odc: 'ODC O23-3', boetelijst,
   ] };
 const env = { D, members, keyOf, today: '2026-12-08' };
 
+assert.equal(planFor({ actie: 'boete', args: { speler: 'Henk', boete: 'te laat' } }, env).speler, 'coach', 'coach kan een boete krijgen');
+assert.equal(planFor({ actie: 'boete', args: { speler: 'Ton', boete: 'te laat' } }, env).speler, null, 'trainer niet');
 let p = planFor({ actie: 'boete', args: { speler: 'Piet', boete: 'Bal over het hek' } }, env);
 assert.equal(p.kind, 'boete'); assert.equal(p.speler, 'piet'); assert.equal(p.boete, null); assert.deepEqual(p.kandidaten, ['b1', 'b2']);
 assert.match(p.notes.join(), /training\) of Bal over het hek \(wedstrijd/);
