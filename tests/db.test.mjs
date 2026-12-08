@@ -155,14 +155,20 @@ await fails(user(X, `select set_my_home($1)`, [home]), /geen teamlid/);
 await user(B, `select set_my_home(null)`);
 assert.equal((await user(B, `select * from member_prefs`)).length, 0, 'standaard herstellen');
 
+// Vaste wedstrijden voor de tests hieronder: w1 en w2 gespeeld, w8 en w9 nog te spelen.
+await db.query(`insert into matches (id, datum, tijd, tegenstander, thuis) values ('w1', current_date - 14, '14:30', 'Team A', true),
+  ('w2', current_date - 7, null, 'Team B', false), ('w3', current_date - 3, null, 'Team C', true), ('w8', current_date + 5, '14:45', 'Team C', false), ('w9', current_date + 12, null, 'Team A', true)`);
+
 // ── Aanwezigheid: iedereen ziet het, alleen je eigen keuze wijzigen, laatste keuze telt ──
-await user(B, `select set_my_attendance('t2026-12-10', 'ja')`);
-await user(B, `select set_my_attendance('t2026-12-10', 'nee')`);
+await user(B, `select set_my_attendance('w9', 'ja')`);
+await user(B, `select set_my_attendance('w9', 'nee')`);
 await user(A, `select set_my_attendance('w8', 'ja')`);
 const att = await user(A, `select member_id, activiteit_id, status from attendance order by activiteit_id`);
-assert.deepEqual(att.map((r) => [r.member_id, r.activiteit_id, r.status]), [[mB, 't2026-12-10', 'nee'], [mA, 'w8', 'ja']], 'laatste keuze, voor iedereen zichtbaar');
+assert.deepEqual(att.map((r) => [r.member_id, r.activiteit_id, r.status]), [[mA, 'w8', 'ja'], [mB, 'w9', 'nee']], 'laatste keuze, voor iedereen zichtbaar');
 await fails(user(B, `select set_my_attendance('w8', 'misschien')`), /Aanwezig of Afwezig/);
 await fails(user(B, `select set_my_attendance('W8; drop', 'ja')`), /onbekende activiteit/);
+await fails(user(B, `select set_my_attendance('w7', 'ja')`), /onbekende activiteit/);
+await fails(user(B, `select set_my_attendance('w2', 'ja')`), /tot de aftrap/);
 await fails(user(B, `insert into attendance (member_id, activiteit_id, status) values ($1, 'w8', 'nee')`, [mA]), /permission denied/);
 await fails(user(B, `update attendance set status = 'nee'`), /permission denied/);
 await fails(as('anon', null, `select * from attendance`), /permission denied/);
@@ -397,6 +403,58 @@ assert.equal((await user(C, `select naam from fines where member_id = $1 and naa
 await fails(user(B, `select fine_type_delete('b3')`), /kan niet weg/);
 await fails(user(B, `update fine_types set bedrag = 1 where true`), /permission denied/);
 await user(B, `select fine_type_save('b1', 'Te laat (training)', 2)`);
+
+// ── Wedstrijden: iedereen leest, alleen de coach voegt toe, wijzigt, verplaatst en gelast af ──
+await fails(user(C, `select match_add(current_date + 3, '14:30', 'Team D', true, 'Sportpark')`), /alleen voor spelercoach/);
+await fails(as('anon', null, `select match_add(current_date + 3, null, 'Team D', true, null)`), /permission denied/);
+await fails(user(B, `select match_add(null, null, 'Team D', true, null)`), /datum ontbreekt/);
+await fails(user(B, `select match_add(current_date + 3, null, '  ', true, null)`), /tegenstander ontbreekt/);
+await fails(user(B, `select match_add(current_date + 3, null, 'odc o23-3', true, null)`), /tegen zichzelf/);
+await fails(user(B, `select match_add(current_date + 3, null, 'Team D', null, null)`), /thuis of uit/);
+await fails(user(B, `select match_add(current_date + 400, null, 'Team D', true, null)`), /binnen een jaar/);
+const [{ id: wD }] = await user(B, `select match_add(current_date + 3, '14:30', ' Team D ', true, ' Sportpark ') id`);
+const [{ id: wOud }] = await user(B, `select match_add(current_date - 30, null, 'Team E', false, null) id`); // al gespeeld: mag, voor het hele seizoen
+assert.deepEqual((await user(C, `select tegenstander, thuis, locatie, tijd::text from matches where id = $1`, [wD]))[0], { tegenstander: 'Team D', thuis: true, locatie: 'Sportpark', tijd: '14:30:00' }, 'iedereen leest');
+assert.equal((await user(X, `select * from matches`)).length, 0, 'geen teamlid ziet niets');
+await fails(user(B, `insert into matches (datum, tegenstander, thuis) values (current_date, 'x', true)`), /permission denied/);
+await fails(user(B, `update matches set tegenstander = 'x' where true`), /permission denied/);
+await fails(user(C, `select match_update($1, current_date + 4, '15:00', 'Team D', true, null)`, [wD]), /alleen voor spelercoach/);
+await user(B, `select match_update($1, current_date + 4, '15:00', 'Team D', true, null)`, [wD]);
+await user(B, `select match_update($1, current_date + 4, '15:00', 'Team D2', false, 'Elders')`, [wD]);
+assert.deepEqual((await user(C, `select tegenstander, thuis, locatie from matches where id = $1`, [wD]))[0], { tegenstander: 'Team D2', thuis: false, locatie: 'Elders' });
+await fails(user(B, `select match_update('bestaat-niet', current_date, null, 'x', true, null)`), /niet gevonden/);
+await user(C, `select set_my_attendance($1, 'ja')`, [wD]);
+await user(B, `select match_cancel($1, true)`, [wD]);
+await fails(user(C, `select set_my_attendance($1, 'nee')`, [wD]), /afgelast/);
+await fails(user(B, `select set_match_result($1, 0, 0, '[]')`, [wD]), /afgelast/);
+await user(B, `select match_cancel($1, false)`, [wD]);
+await fails(user(B, `select set_match_result($1, 0, 0, '[]')`, [wD]), /vanaf de wedstrijddag/);
+await fails(user(B, `select set_match_result('w77', 0, 0, '[]')`), /onbekende wedstrijd/);
+await fails(user(B, `select set_match_result($1, 2, 2, '[]')`, [wOud]), /bij elk doelpunt/);
+await user(B, `select set_match_result($1, 0, 1, '[]')`, [wOud]);
+await fails(user(B, `select match_cancel($1, true)`, [wOud]), /al een uitslag/);
+assert.deepEqual((await db.query(`select action from audit_log where action like 'wedstrijd%' order by id`)).rows.map((r) => r.action),
+  ['wedstrijd_nieuw', 'wedstrijd_nieuw', 'wedstrijd_verplaatst', 'wedstrijd_gewijzigd', 'wedstrijd_afgelast', 'wedstrijd_terug'], 'logboek wedstrijden');
+await fails(user(B, `select check_match(current_date, 'x', true)`), /permission denied/);
+
+// ── Overige resultaten: iedereen leest, de coach vult in; ODC hoort er niet in ──
+await fails(user(C, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', 1, 0)`), /alleen voor spelercoach/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'team a', null, null)`), /tegen zichzelf/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'ODC O23-3', 'Team B', null, null)`), /in het programma/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', '', null, null)`), /beide teams/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', 1, null)`), /beide scores/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', -1, 0)`), /geldige uitslag/);
+const [{ id: lA }] = await user(B, `select league_match_add(current_date + 2, '14:30', 'Team A', 'Team B', null, null) id`);
+await user(B, `select league_match_update($1, current_date - 1, '14:30', 'Team A', 'Team B', 3, 1)`, [lA]);
+assert.deepEqual((await user(C, `select thuis, uit, voor, tegen from league_matches`))[0], { thuis: 'Team A', uit: 'Team B', voor: 3, tegen: 1 }, 'speler ziet de uitslag');
+assert.equal((await user(X, `select * from league_matches`)).length, 0, 'geen teamlid ziet niets');
+await fails(user(C, `select league_match_update($1, current_date, null, 'Team A', 'Team B', 0, 0)`, [lA]), /alleen voor spelercoach/);
+await fails(user(B, `update league_matches set voor = 9 where true`), /permission denied/);
+await fails(user(C, `select league_match_delete($1)`, [lA]), /alleen voor spelercoach/);
+await user(B, `select league_match_delete($1)`, [lA]);
+await fails(user(B, `select league_match_delete($1)`, [lA]), /niet gevonden/);
+assert.deepEqual((await db.query(`select action from audit_log where action like 'competitie%' order by id`)).rows.map((r) => r.action),
+  ['competitie_nieuw', 'competitie_gewijzigd', 'competitie_weg'], 'logboek overige resultaten');
 
 // ── Wachtwoord ──
 await db.query(`update members set must_change_password = true where id = $1`, [mC]);

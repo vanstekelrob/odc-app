@@ -11,7 +11,7 @@ export const where = (w) => (w.odcThuis ? 'thuis' : 'uit');
 const inWhere = (w, f) => !f || f === 'alle' || where(w) === f;
 
 // Volgende wedstrijd en laatste uitslag ten opzichte van "vandaag".
-export const nextMatch = (D) => D.wedstrijden.find((w) => w.status !== 'gespeeld' && w.datum >= D.vandaag) ?? null;
+export const nextMatch = (D) => D.wedstrijden.find((w) => w.status !== 'gespeeld' && !w.afgelast && w.datum >= D.vandaag) ?? null;
 export const lastMatch = (D) => played(D).at(-1) ?? null;
 
 export function record(D, f = 'alle') {
@@ -151,10 +151,29 @@ export function crateOrder(D, keys, nameOf) {
 export function agenda(D) {
   const ws = D.wedstrijden.map((w) => ({
     id: w.id, soort: 'wedstrijd', titel: `${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${w.tegenstander}`, datum: w.datum, tijd: w.tijd,
-    locatie: w.locatie.naam, reacties: w.reacties, wedstrijd: w,
+    locatie: w.locatie.naam, reacties: w.reacties, wedstrijd: w, afgelast: !!w.afgelast, start: w.start,
   }));
   return [...ws, ...D.activiteiten].sort((a, b) => a.datum.localeCompare(b.datum) || (a.soort === 'wedstrijd' ? -1 : 1));
 }
+
+// Competitiestand, berekend uit alle uitslagen: die van ODC en de overige wedstrijden (D.overige).
+// Winst 3, gelijk 1. Volgorde: punten, doelsaldo, doelpunten voor, naam; gelijk op alle drie = gedeelde plaats.
+// Teamnamen tellen zonder verschil in hoofdletters of spaties aan de randen.
+export function standings(D) {
+  const t = new Map();
+  const row = (n) => { const k = n.trim().toLowerCase(); if (!t.has(k)) t.set(k, { team: n.trim(), g: 0, w: 0, gl: 0, v: 0, dv: 0, dt: 0, p: 0 }); return t.get(k); };
+  const add = (n, voor, tegen) => { const r = row(n); r.g++; r.dv += voor; r.dt += tegen; if (voor > tegen) { r.w++; r.p += 3; } else if (voor === tegen) { r.gl++; r.p++; } else r.v++; };
+  row(D.odc);
+  for (const w of D.wedstrijden) if (!w.afgelast) row(w.tegenstander);
+  for (const l of D.overige ?? []) { row(l.thuis); row(l.uit); }
+  for (const w of played(D)) { add(D.odc, w.voor, w.tegen); add(w.tegenstander, w.tegen, w.voor); }
+  for (const l of D.overige ?? []) if (l.voor != null) { add(l.thuis, l.voor, l.tegen); add(l.uit, l.tegen, l.voor); }
+  const list = [...t.values()].sort((a, b) => b.p - a.p || (b.dv - b.dt) - (a.dv - a.dt) || b.dv - a.dv || a.team.localeCompare(b.team, 'nl'));
+  list.forEach((r, i) => { const q = list[i - 1]; r.pos = q && q.p === r.p && q.dv - q.dt === r.dv - r.dt && q.dv === r.dv ? q.pos : i + 1; });
+  return list;
+}
+// Datum van de nieuwste uitslag in de stand (null zonder uitslagen).
+export const standDate = (D) => [...played(D).map((w) => w.datum), ...(D.overige ?? []).filter((l) => l.voor != null).map((l) => l.datum)].sort().at(-1) ?? null;
 
 export function rideCounts(D) {
   const m = new Map();

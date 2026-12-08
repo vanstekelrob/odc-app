@@ -210,11 +210,6 @@ label.search { margin-bottom: 10px; }
 .sec .back { color: #fff; }
 .sec-ic { width: 38px; height: 38px; flex: none; display: grid; place-items: center; border-radius: 10px; background: rgba(255, 255, 255, .12); }
 .sec-ic svg { width: 22px; height: 22px; }
-.demo-tag {
-  flex: none; font-size: .625rem; font-weight: 700; text-transform: uppercase; letter-spacing: .06em;
-  padding: 3px 7px; border-radius: 6px; background: rgba(255, 255, 255, .16); color: #fff;
-}
-.demo-tag.dark { background: #F1F5F9; color: var(--muted); }
 .band-sub { margin: 8px 0 0; font-size: .875rem; opacity: .85; }
 .score.band { margin-top: 12px; color: #fff; }
 .score.band .team { color: #fff; font-size: .875rem; }
@@ -493,7 +488,6 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 }
 .w-pick svg { width: 22px; height: 22px; }
 .portal-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
-.portal-foot .demo-tag { margin-left: auto; }
 #sheet .list .row[disabled] { opacity: .5; cursor: default; }
 #sheet .list .row[aria-pressed="true"] { background: var(--blue-soft); }
 #sheet .row > svg { color: var(--blue); }

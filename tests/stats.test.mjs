@@ -5,9 +5,20 @@ import * as S from '../app/stats.js';
 
 const r = S.record(D);
 assert.deepEqual([r.g, r.w, r.gl, r.v, r.dv, r.dt, r.p], [13, 7, 2, 4, 49, 30, 23], 'seizoen = stand voetbal.nl');
-const odc = D.competitie.stand.find((t) => t.team === D.odc);
+const odc = S.standings(D).find((t) => t.team === D.odc);
 assert.deepEqual([odc.g, odc.w, odc.gl, odc.v, odc.dv, odc.dt, odc.p], [r.g, r.w, r.gl, r.v, r.dv, r.dt, r.p], 'eigen telling = stand');
 assert.equal(S.record(D, 'thuis').g + S.record(D, 'uit').g, 13);
+// Stand met overige wedstrijden: 3 punten voor winst, gedeelde plaats bij alles gelijk, hoofdletters maken niet uit.
+{
+  const E = { odc: 'ODC', vandaag: '2026-12-07', wedstrijden: [
+    { id: 'a', status: 'gespeeld', tegenstander: 'Team A', voor: 2, tegen: 0 },
+    { id: 'b', status: 'gepland', tegenstander: 'Team C', afgelast: true }],
+  overige: [{ thuis: 'Team A', uit: 'team b ', voor: 1, tegen: 1 }, { thuis: 'Team B', uit: 'Team D', voor: null, tegen: null }] };
+  const st = S.standings(E);
+  assert.deepEqual(st.map((t) => [t.pos, t.team, t.g, t.p]), [[1, 'ODC', 1, 3], [2, 'team b', 1, 1], [3, 'Team A', 2, 1], [4, 'Team D', 0, 0]]);
+  assert.ok(!st.some((t) => t.team === 'Team C'), 'afgelaste tegenstander zonder andere wedstrijden staat er niet in');
+  assert.equal(S.standDate({ ...E, wedstrijden: [], overige: [] }), null);
+}
 
 // Ranglijsten: gasten en eigen doelpunten tellen niet mee, maar de totalen sluiten.
 const goals = S.goalCounts(D);

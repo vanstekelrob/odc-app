@@ -7,7 +7,7 @@ import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { DEMO } from './demo.js';
 import { sectionRoute, portaal, chooser, meer, notifications, resolveHome, lineupHtml, lineupDraft, freshLineup, attendanceSheet, toepSettings, toepJoinSheet } from './pages.js';
-import { periodAt, moveInLineup, POSITIES } from './stats.js';
+import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 
 const sb = SUPABASE_URL && SUPABASE_KEY
@@ -40,7 +40,7 @@ const state = {
 };
 
 
-// Onderbalk (concept 2026-12-07): Team, Kantine en Nieuws staan onder Meer en op de homepage.
+// Onderbalk (concept 2026-12-07): Team, Kantine en Polls staan onder Meer en op de homepage.
 const NAV = [
   ['home', '#/', 'Home', 'home'],
   ['wedstrijden', '#/wedstrijden', 'Wedstrijden', 'ball'],
@@ -162,7 +162,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -182,13 +182,19 @@ async function loadCore() {
     sb.from('polls').select('id,vraag,opties,sluit_datum,sluit_tijd,anoniem,door,created_at').order('created_at', { ascending: false }).then(must),
     sb.from('poll_votes').select('poll_id,member_id,optie').then(must),
     sb.rpc('poll_counts').then(must),
+    sb.from('matches').select('id,datum,tijd,tegenstander,thuis,locatie,afgelast').order('datum').order('tijd').then(must),
+    sb.from('league_matches').select('id,datum,tijd,thuis,uit,voor,tegen').order('datum').order('tijd').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
   state.home = prefs?.home ?? null;
   state.members = members.sort(byName);
   state.me = members.find((m) => m.user_id === state.session.user.id && !m.archived_at) ?? null;
-  // De echte agenda vervangt de voorbeeldactiviteiten; wedstrijden blijven voorbeeld tot stap 3.
+  // De echte agenda, wedstrijden en overige competitiewedstrijden vervangen de voorbeelddata.
+  state.demo.vandaag = localDate();
+  state.demo.odc = team?.name ?? state.demo.odc;
+  state.demo.wedstrijden = matches.map(toMatch);
+  state.demo.overige = league.map((l) => ({ ...l, tijd: l.tijd?.slice(0, 5) ?? null }));
   state.demo.activiteiten = activities.map((a) => ({ ...a, tijd: a.tijd?.slice(0, 5) ?? null,
     start: new Date(`${a.datum}T${a.tijd ?? '23:59'}`).getTime(), reacties: {} }));
   applyAttendance(attendance);
@@ -423,7 +429,7 @@ function positionsCard(m) {
   return `<div class="card">
     <form data-form="positions" novalidate>
       <h2 class="form-title">Voorkeursposities</h2>
-      <p class="muted small m0">De opstelling begint met een voorstel: eerst op je 1e keus, is die plek bezet dan op je 2e keus. De trainer kan je altijd ergens anders neerzetten.</p>
+      <p class="muted small m0">De opstelling begint met een voorstel: eerst op je 1e keus, is die plek bezet dan op je 2e keus. De coach kan je altijd ergens anders neerzetten.</p>
       <div class="field-row"><label>1e keus ${sel('pos1', m.pos1)}</label><label>2e keus ${sel('pos2', m.pos2)}</label></div>
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">Posities opslaan</button>
@@ -518,6 +524,8 @@ async function loadTeamCode() {
   btn.dataset.text = code; btn.disabled = false;
 }
 
+// Wedstrijd in het logboek: de tegenstander als we hem kennen, anders de id.
+const wNaam = (id) => { const w = state.demo.wedstrijden.find((x) => x.id === id); return w ? `tegen ${w.tegenstander} (${w.datum})` : id; };
 const LOG_TEXT = {
   aanmelding: (a, t) => `${t} heeft een account gemaakt`,
   rol: (a, t, d) => `${a} zette ${t} van ${ROLE_LABEL[d.van] ?? d.van} naar ${ROLE_LABEL[d.naar] ?? d.naar}`,
@@ -541,11 +549,19 @@ const LOG_TEXT = {
   boete_uitgedeeld: (a, t, d) => `${a} gaf ${t} een boete: ${d.boete} (${euro2(Number(d.bedrag))})`,
   boete_verwijderd: (a, t, d) => `${a} verwijderde de boete ${d.boete} (${euro2(Number(d.bedrag))}) van ${t}`,
   kratje_min: (a, t) => `${a} haalde een kratje van ${t} weg`,
-  uitslag: (a, _t, d) => `${a} vulde de uitslag in van wedstrijd ${d.wedstrijd}: ${d.voor}-${d.tegen} (ODC eerst)`,
+  uitslag: (a, _t, d) => `${a} vulde de uitslag in van de wedstrijd ${wNaam(d.wedstrijd)}: ${d.voor}-${d.tegen} (ODC eerst)`,
   correctie: (a, t, d) => `${a} corrigeerde de ${d.soort === 'goals' ? 'goals' : 'assists'} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
-  opstelling_definitief: (a, _t, d) => `${a} maakte de opstelling voor wedstrijd ${d.wedstrijd} definitief`,
-  opstelling_concept: (a, _t, d) => `${a} zette de opstelling voor wedstrijd ${d.wedstrijd} terug naar concept`,
+  opstelling_definitief: (a, _t, d) => `${a} maakte de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} definitief`,
+  opstelling_concept: (a, _t, d) => `${a} zette de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} terug naar concept`,
   verwijderd: (a, _t, d) => `${a} verwijderde het account van ${d.naam ?? 'iemand'} definitief`,
+  wedstrijd_nieuw: (a, _t, d) => `${a} zette de wedstrijd tegen ${d.tegenstander} in het programma (${d.datum})`,
+  wedstrijd_gewijzigd: (a, _t, d) => `${a} wijzigde de wedstrijd tegen ${d.tegenstander} (${d.datum})`,
+  wedstrijd_verplaatst: (a, _t, d) => `${a} verplaatste de wedstrijd tegen ${d.tegenstander} van ${d.was} naar ${d.datum}`,
+  wedstrijd_afgelast: (a, _t, d) => `${a} gelastte de wedstrijd tegen ${d.tegenstander} van ${d.datum} af`,
+  wedstrijd_terug: (a, _t, d) => `${a} liet de wedstrijd tegen ${d.tegenstander} van ${d.datum} toch doorgaan`,
+  competitie_nieuw: (a, _t, d) => `${a} zette ${d.thuis} – ${d.uit} (${d.datum}) bij de overige resultaten${d.voor == null ? '' : `: ${d.voor}-${d.tegen}`}`,
+  competitie_gewijzigd: (a, _t, d) => `${a} wijzigde ${d.thuis} – ${d.uit} (${d.datum})${d.voor == null ? '' : `: ${d.voor}-${d.tegen}`}`,
+  competitie_weg: (a, _t, d) => `${a} haalde ${d.thuis} – ${d.uit} (${d.datum}) weg bij de overige resultaten`,
 };
 function viewLog() {
   return `${pageHead('Logboek', 'Beheer')}<div data-log><div class="card empty"><p>Laden…</p></div></div>`;
@@ -724,6 +740,24 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('activity_cancel', { p_id: a.id, p_afgelast: off })); return true; });
     if (ok) { await busy(null, refresh); toast(off ? 'Afgelast' : 'Gaat weer door'); }
   },
+  // ── Wedstrijden en overige competitiewedstrijden (de coach) ──
+  'match-new': () => openMatchSheet(null),
+  'match-edit': (el) => openMatchSheet(state.demo.wedstrijden.find((w) => w.id === el.dataset.id)),
+  'match-cancel': async (el) => {
+    const w = state.demo.wedstrijden.find((x) => x.id === el.dataset.id);
+    const off = !w.afgelast, wat = `De wedstrijd tegen ${w.tegenstander} van ${dShort(w.datum)}`;
+    if (!confirm(off ? `${wat} afgelasten? Iedereen ziet dat hij niet doorgaat.` : `${wat} toch laten doorgaan?`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('match_cancel', { p_id: w.id, p_afgelast: off })); return true; });
+    if (ok) { await busy(null, refresh); toast(off ? 'Afgelast' : 'Gaat weer door'); }
+  },
+  'league-new': () => openLeagueSheet(null),
+  'league-edit': (el) => openLeagueSheet(state.demo.overige.find((l) => l.id === el.dataset.id)),
+  'league-del': async (el) => {
+    const l = state.demo.overige.find((x) => x.id === el.dataset.id);
+    if (!confirm(`${l.thuis} – ${l.uit} van ${dShort(l.datum)} weghalen? Het logboek bewaart dat hij is weggehaald.`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('league_match_delete', { p_id: l.id })); return true; });
+    if (ok) { sheet.close(); await busy(null, refresh); toast('Weggehaald'); }
+  },
   'concept': (el) => toast(`Concept: "${el.textContent.trim()}" wordt later gebouwd`),
   'note-read': (el) => { markRead([el.dataset.id]); location.hash = el.getAttribute('href'); },
   'notes-read': () => { markRead(notifications(ctx()).map((n) => n.id)); render(); },
@@ -798,6 +832,15 @@ const ACTIONS = {
   },
 };
 
+// Een wedstrijd uit de database in de vorm die de pagina's kennen. Uitslag, doelpunten en kaarten komen er in applyCratesAndResults bij.
+// shortcut: wissels, rijders en MotM-stemmen hebben nog geen tabel; die blijven leeg tot ze gebouwd worden.
+function toMatch(r) {
+  const odc = state.demo.odc, tijd = r.tijd?.slice(0, 5) ?? null;
+  return { id: r.id, datum: r.datum, tijd, start: new Date(`${r.datum}T${tijd ?? '23:59'}`).getTime(), tegenstander: r.tegenstander,
+    odcThuis: r.thuis, thuis: r.thuis ? odc : r.tegenstander, uit: r.thuis ? r.tegenstander : odc, locatie: { naam: r.locatie ?? null }, afgelast: r.afgelast,
+    status: 'gepland', ronde: null, nr: null, selectie: [], basis: {}, wissels: [], goals: [], kaarten: [], motm: { winnaars: [], stemmen: {} }, reacties: {}, rijders: [], gepubliceerd: false };
+}
+
 // ── Opstellingen: in de database staan member-id's, in de app gebruikersnamen ('gast:N' voor gastplekken) ──
 const keyOfMember = (m) => m.username ?? (m.role === 'gast' ? `gast:${m.first_name.match(/(\d+)$/)?.[1]}` : null);
 const idOfKey = (k) => state.members.find((m) => keyOfMember(m) === k && !m.archived_at)?.id ?? null;
@@ -805,7 +848,7 @@ function toKeys(periodes) {
   const key = new Map(state.members.filter((m) => !m.archived_at).map((m) => [m.id, keyOfMember(m)]));
   return periodes.map((p) => (p ? Object.fromEntries(Object.entries(p).map(([s, id]) => [s, key.get(id)]).filter(([, k]) => k)) : null));
 }
-// De definitieve opstelling van de trainer is "gepubliceerd" voor de wedstrijdkaart, het hub-paneel en het homepage-vak.
+// De definitieve opstelling van de coach is "gepubliceerd" voor de wedstrijdkaart, het hub-paneel en het homepage-vak.
 function applyLineupToMatch(id) {
   const w = state.demo.wedstrijden.find((x) => x.id === id);
   if (!w || w.status === 'gespeeld') return;
@@ -830,6 +873,8 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
     w.goals = goals.filter((g) => g.wedstrijd_id === r.wedstrijd_id)
       .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null }));
     w.kaarten = cards.filter((k) => k.wedstrijd_id === r.wedstrijd_id && key.has(k.member_id)).map((k) => ({ speler: key.get(k.member_id), kleur: k.kleur }));
+    // In de wedstrijdselectie (telt als "Wed."): wie Aanwezig zei, plus wie scoorde of een assist gaf.
+    w.selectie = [...new Set([...Object.keys(w.reacties).filter((k) => w.reacties[k] === 'ja'), ...w.goals.flatMap((g) => [g.door, g.assist]).filter((k) => k && k !== 'eigen')])];
   }
 }
 
@@ -1199,6 +1244,8 @@ async function onSubmit(e) {
   if (kind === 'force-password' || kind === 'password') return changePassword(form);
   if (kind === 'profile') return saveProfile(form);
   if (kind === 'activity') return saveActivity(form);
+  if (kind === 'match') return saveMatch(form);
+  if (kind === 'league') return saveLeague(form);
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
   if (kind === 'fine') return saveFine(form);
@@ -1295,6 +1342,91 @@ async function saveActivity(form) {
   sheet.close();
   await busy(null, refresh);
   toast(id ? 'Opgeslagen' : n > 1 ? `${n} activiteiten toegevoegd` : 'Toegevoegd');
+}
+
+// ── Wedstrijd van ODC: toevoegen, wijzigen, verplaatsen ──
+// Teamnamen om uit te kiezen: alle teams die al in de stand staan (zo blijft de spelling gelijk).
+const teamOptions = (skip = []) => `<datalist id="teams">${standings(state.demo).map((t) => t.team).filter((n) => !skip.includes(n))
+  .map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>`;
+function openMatchSheet(w) {
+  const v = w ?? { datum: '', tijd: '', tegenstander: '', odcThuis: true, locatie: { naam: '' } };
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>${w ? 'Wedstrijd wijzigen of verplaatsen' : 'Wedstrijd toevoegen'}</h2>
+      <div class="muted small">${w ? 'Verplaatsen: kies een andere datum of tijd.' : 'Een al gespeelde wedstrijd kan ook; vul daarna de uitslag in op de wedstrijdkaart.'}</div></div></div>
+    <form data-form="match" novalidate${w ? ` data-id="${esc(w.id)}"` : ''}>
+      <label>Tegenstander <input type="text" name="tegenstander" value="${esc(v.tegenstander)}" required maxlength="60" list="teams" autocomplete="off"></label>
+      ${teamOptions([state.demo.odc])}
+      <label>Thuis of uit <select name="thuis"><option value="1"${v.odcThuis ? ' selected' : ''}>Thuis</option><option value="0"${v.odcThuis ? '' : ' selected'}>Uit</option></select></label>
+      <div class="field-row">
+        <label>Datum <input type="date" name="datum" value="${esc(v.datum)}" required></label>
+        <label>Tijd <span class="hint">Optioneel</span><input type="time" name="tijd" value="${esc(v.tijd ?? '')}"></label>
+      </div>
+      <label>Locatie <span class="hint">Optioneel</span><input type="text" name="locatie" value="${esc(v.locatie.naam ?? '')}" maxlength="80" placeholder="Sportpark, plaats"></label>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">${w ? 'Opslaan' : 'Toevoegen'}</button>
+    </form>
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+async function saveMatch(form) {
+  const f = new FormData(form), v = (k) => String(f.get(k) ?? '').trim(), id = form.dataset.id;
+  if (!v('tegenstander')) return formError(form, 'Vul de tegenstander in.');
+  if (v('tegenstander').toLowerCase() === state.demo.odc.toLowerCase()) return formError(form, 'ODC kan niet tegen zichzelf spelen.');
+  if (!v('datum')) return formError(form, 'Kies een datum.');
+  formError(form);
+  const args = { p_datum: v('datum'), p_tijd: v('tijd') || null, p_tegenstander: v('tegenstander'), p_thuis: v('thuis') === '1', p_locatie: v('locatie') || null };
+  const ok = await busy(form.querySelector('[type=submit]'), async () => {
+    must(await sb.rpc(id ? 'match_update' : 'match_add', id ? { p_id: id, ...args } : args)); return true;
+  });
+  if (!ok) return;
+  sheet.close();
+  await busy(null, refresh);
+  toast(id ? 'Opgeslagen' : 'Wedstrijd toegevoegd');
+}
+
+// ── Overige wedstrijd in de competitie (zonder ODC): toevoegen, uitslag invullen, wijzigen, weghalen ──
+function openLeagueSheet(l) {
+  const v = l ?? { datum: '', tijd: '', thuis: '', uit: '', voor: null, tegen: null };
+  const num = (n, label, val) => `<label>${label} <input type="number" name="${n}" value="${val ?? ''}" min="0" max="30" inputmode="numeric"></label>`;
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head"><div class="grow"><h2>${l ? 'Wedstrijd wijzigen' : 'Wedstrijd toevoegen'}</h2>
+      <div class="muted small">Een wedstrijd tussen twee andere teams in de competitie. De uitslag telt mee in de stand.</div></div></div>
+    <form data-form="league" novalidate${l ? ` data-id="${esc(l.id)}"` : ''}>
+      ${teamOptions([state.demo.odc])}
+      <label>Thuisploeg <input type="text" name="thuis" value="${esc(v.thuis)}" required maxlength="60" list="teams" autocomplete="off"></label>
+      <label>Uitploeg <input type="text" name="uit" value="${esc(v.uit)}" required maxlength="60" list="teams" autocomplete="off"></label>
+      <div class="field-row">
+        <label>Datum <input type="date" name="datum" value="${esc(v.datum)}" required></label>
+        <label>Tijd <span class="hint">Optioneel</span><input type="time" name="tijd" value="${esc(v.tijd ?? '')}"></label>
+      </div>
+      <div class="field-row">${num('voor', 'Goals thuis', v.voor)}${num('tegen', 'Goals uit', v.tegen)}</div>
+      <p class="muted small m0">Nog niet gespeeld? Laat de goals leeg.</p>
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">${l ? 'Opslaan' : 'Toevoegen'}</button>
+    </form>
+    ${l ? `<button class="btn ghost" data-action="league-del" data-id="${esc(l.id)}">${icon('x')}Wedstrijd weghalen</button>` : ''}
+    <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  if (!sheet.open) sheet.showModal();
+}
+async function saveLeague(form) {
+  const f = new FormData(form), v = (k) => String(f.get(k) ?? '').trim(), id = form.dataset.id;
+  const score = (k) => (v(k) === '' ? null : Number(v(k)));
+  const voor = score('voor'), tegen = score('tegen'), odc = state.demo.odc.toLowerCase();
+  if (!v('thuis') || !v('uit')) return formError(form, 'Vul beide teams in.');
+  if (v('thuis').toLowerCase() === v('uit').toLowerCase()) return formError(form, 'Een team kan niet tegen zichzelf spelen.');
+  if ([v('thuis'), v('uit')].some((n) => n.toLowerCase() === odc)) return formError(form, 'Wedstrijden van ODC voeg je toe bij Programma.');
+  if (!v('datum')) return formError(form, 'Kies een datum.');
+  if ((voor === null) !== (tegen === null)) return formError(form, 'Vul beide scores in, of laat ze allebei leeg.');
+  if ([voor, tegen].some((n) => n !== null && !(Number.isInteger(n) && n >= 0 && n <= 30))) return formError(form, 'Vul een geldige uitslag in (0 tot 30).');
+  formError(form);
+  const args = { p_datum: v('datum'), p_tijd: v('tijd') || null, p_thuis: v('thuis'), p_uit: v('uit'), p_voor: voor, p_tegen: tegen };
+  const ok = await busy(form.querySelector('[type=submit]'), async () => {
+    must(await sb.rpc(id ? 'league_match_update' : 'league_match_add', id ? { p_id: id, ...args } : args)); return true;
+  });
+  if (!ok) return;
+  sheet.close();
+  await busy(null, refresh);
+  toast(id ? 'Opgeslagen' : 'Wedstrijd toegevoegd');
 }
 
 async function savePositions(form) {
