@@ -680,30 +680,65 @@ function pageKratjes(c) {
 }
 
 // ═════════ KRAT-SPIN ═════════
-// Idee Rob 2026-12-09: elke spin een vers krat van 24 flesjes (23 willekeurige bijnamen + 1 gegarandeerd Gerstenatje),
-// geschud; de database trekt er één uit. Gerstenatje = bak trekken. De rol toont het echte krat (3× achter elkaar).
+// Script Rob 2026-12-09: tik op het krat; het krat zakt weg, een flesje komt naar het midden en de bijnamen flitsen
+// in het label voorbij tot de getrokken naam blijft staan. Elk krat: 24 flesjes (23 willekeurig + 1 Gerstenatje),
+// de database trekt. Gerstenatje = bak trekken: 5 minuten met "Bak getrokken" of "Adtje geweigerd" (boete in de pot).
+// Fases (c.spin.fase): draait → uitslag. De flits-reeks en de klok lopen in app.js (zonder de pagina opnieuw te tekenen).
 export const KS_BAK = 'Gerstenatje';
-export const KS_NAMEN = ['Biertje?', 'Goudgele Rakker', 'Pilske?', 'Koude Kletser', 'Pintje', 'Pilsie', 'Bierie', 'Heinie', 'Bierke', KS_BAK];
-export const KS_LAND = 48; // landt in de derde ronde van het krat: kaart 48 + het getrokken flesje
-const ksPct = (n) => `${(Math.round((n / 24) * 1000) / 10).toLocaleString('nl-NL')}%`;
-const ksKaart = (n, extra = '') => `<span class="ks-kaart${n === KS_BAK ? ' bak' : ''}${extra}">${esc(n)}</span>`;
+export const ksPct = (n) => `${(Math.round((n / 24) * 1000) / 10).toLocaleString('nl-NL')}%`;
+export const ksKlok = (ms) => { const s = Math.max(0, Math.ceil(ms / 1000)); return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; };
+// Bierkrat (getekend, geen tekst): vakken met flessenhalzen, handgreep, zijwand voor diepte en het ODC-logo op de voorkant.
+const KS_KRAT = `<svg class="ks-krat-svg" viewBox="0 0 260 190" aria-hidden="true">
+  <defs><linearGradient id="ksVoor" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1D4A9C"/><stop offset="1" stop-color="#102C63"/></linearGradient>
+    <linearGradient id="ksZij" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0C2350"/><stop offset="1" stop-color="#14387C"/></linearGradient>
+    <linearGradient id="ksHals" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#14532D"/><stop offset=".45" stop-color="#2E9E5B"/><stop offset="1" stop-color="#14532D"/></linearGradient></defs>
+  <ellipse cx="130" cy="182" rx="118" ry="7" fill="#18283B" opacity=".18"/>
+  <path d="M14 48 L34 30 H246 L226 48 Z" fill="#0F2B5E"/>
+  ${[0, 1, 2, 3, 4, 5].map((i) => `<rect x="${48 + i * 31}" y="12" width="13" height="26" rx="4" fill="url(#ksHals)"/><rect x="${47 + i * 31}" y="9" width="15" height="6" rx="2" fill="#C9CED6"/>`).join('')}
+  <path d="M14 48 L34 30 H246 L226 48 Z" fill="none" stroke="#2A5BB5" stroke-width="2"/>
+  ${[1, 2, 3, 4, 5].map((i) => `<path d="M${30 + i * 32} 48 L${48 + i * 32} 30" stroke="#2A5BB5" stroke-width="2"/>`).join('')}
+  <path d="M226 48 L246 30 V160 L226 178 Z" fill="url(#ksZij)"/>
+  <path d="M234 70 h6 M234 120 h6" stroke="#0A1C40" stroke-width="3" stroke-linecap="round"/>
+  <rect x="14" y="48" width="212" height="130" rx="6" fill="url(#ksVoor)"/>
+  <rect x="14" y="48" width="212" height="130" rx="6" fill="none" stroke="#0A1C40" stroke-width="2"/>
+  <rect x="24" y="58" width="192" height="12" rx="6" fill="#0A1C40" opacity=".55"/>
+  <rect x="88" y="60" width="64" height="8" rx="4" fill="#061530"/>
+  ${[0, 1, 2, 3].map((i) => `<path d="M22 ${86 + i * 24} H34 M206 ${86 + i * 24} H218" stroke="#2A5BB5" stroke-width="2" stroke-linecap="round" opacity=".7"/>`).join('')}
+  <path d="M30 172 Q60 168 80 172 M150 172 Q180 169 210 172" stroke="#0A1C40" stroke-width="1.5" fill="none" opacity=".6"/>
+  <rect x="78" y="80" width="84" height="84" rx="14" fill="#FFFFFF"/>
+  <image href="icons/wapen.png" x="86" y="86" width="68" height="72" preserveAspectRatio="xMidYMid meet"/>
+</svg>`;
+// Groen bierflesje met dop, glansrand en een label waarin de bijnamen verschijnen.
+const KS_FLES = `<svg class="ks-fles-svg" viewBox="0 0 120 300" aria-hidden="true">
+  <defs><linearGradient id="ksGlas" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#0F4A26"/><stop offset=".35" stop-color="#2A9A55"/><stop offset=".6" stop-color="#1E7E43"/><stop offset="1" stop-color="#0D3F20"/></linearGradient></defs>
+  <rect x="44" y="4" width="32" height="12" rx="3" fill="#C9CED6"/><path d="M44 10 h32" stroke="#9AA2AE" stroke-width="2"/>
+  <path d="M47 16 H73 V70 C73 92 104 104 104 130 V282 C104 291 97 296 88 296 H32 C23 296 16 291 16 282 V130 C16 104 47 92 47 70 Z" fill="url(#ksGlas)"/>
+  <path d="M27 140 V275" stroke="#FFFFFF" stroke-width="5" stroke-linecap="round" opacity=".22"/>
+  <path d="M53 24 V66" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round" opacity=".25"/>
+  <rect x="16" y="150" width="88" height="96" fill="#FFFFFF"/><rect x="16" y="150" width="88" height="7" fill="#14387C"/><rect x="16" y="239" width="88" height="7" fill="#E00410"/>
+</svg>`;
 function pageKratspin(c) {
-  const sp = c.spin, mag = FINE_ROLES.includes(c.me.role);
-  const strip = sp ? [...sp.krat, ...sp.krat, ...sp.krat].map((n, i) => ksKaart(n, sp.klaar && i === KS_LAND + sp.pak ? ' win' : '')).join('') : KS_NAMEN.map((n) => ksKaart(n)).join('');
-  const uitslag = sp?.klaar ? `<div class="card ks-uitslag${sp.bijnaam === KS_BAK ? ' bak' : ''}" role="status">
-      <span class="kicker-dark">Getrokken bijnaam</span><b class="ks-naam">${esc(sp.bijnaam)}</b>
-      <p class="m0 b">${sp.bijnaam === KS_BAK ? 'Gerstenatje: bak trekken!' : 'Veilig: geen bak trekken.'}</p>
-      <p class="m0 small">In dit krat zaten <b>${sp.aantal}× Gerstenatje</b> van de 24 flesjes: je had <b>${ksPct(sp.aantal)}</b> kans op een Gerstenatje.</p></div>` : '';
-  const recent = c.D.kratspins.filter((r) => c.byKey.has(r.speler));
-  const body = `<div class="card ks-krat${sp && !sp.klaar ? ' trekt' : ''}" aria-hidden="true"><span class="ks-fles"></span><span class="ks-bak">ODC · KRAT</span></div>
-    <div class="ks-rol" aria-label="Bijnamen in het krat"><span class="ks-streep"></span><div class="ks-track">${strip}</div></div>
-    ${uitslag}
-    ${mag ? `<button class="btn primary block" data-action="kratspin"${sp && !sp.klaar ? ' disabled' : ''}>${icon('beer')}Trek een biertje uit het krat</button>`
-      : '<p class="muted small">Trainers doen niet mee aan de kantinezaken; je kunt wel zien wat er getrokken wordt.</p>'}
-    ${h2('Recente spins')}${recent.length ? `<div class="list">${recent.map((r) => `<div class="row static">${av(c, r.speler)}<span class="grow"><span class="name">${esc(r.bijnaam)}</span>
-      <span class="muted small">${esc(sn(c, r.speler))} · ${r.aantal}× Gerstenatje in het krat (${ksPct(r.aantal)})</span></span>${r.bijnaam === KS_BAK ? badge('red', 'Bak trekken') : badge('blue', 'Veilig')}</div>`).join('')}</div>` : empty('Nog niemand heeft getrokken.', 'beer')}
-    <p class="muted small">Elk krat heeft 24 flesjes: 23 willekeurig uit de tien bijnamen en altijd minstens één Gerstenatje. Gemiddeld zitten er 3,3 in, dus ongeveer 13,75% kans per spin.</p>`;
-  return page(c, { sec: 'kantine', active: 'kratspin', title: 'Krat-spin', back: 'kantine', body });
+  const sp = c.spin, mag = FINE_ROLES.includes(c.me.role), bak = sp?.bijnaam === KS_BAK;
+  const fase = sp ? (sp.fase === 'uitslag' ? (bak ? 'bak' : 'veilig') : (sp.opgekomen ? 'rolt' : 'draait')) : 'start';
+  const stage = `<div class="ks-stage" data-fase="${fase}">
+      <div class="ks-fles"><div class="ks-fles-in">${KS_FLES}<span class="ks-label" aria-live="off">${fase === 'start' ? '' : esc(sp.fase === 'uitslag' ? sp.bijnaam : sp.label ?? '')}</span></div></div>
+      ${mag ? `<button class="ks-krat" data-action="kratspin" aria-label="Tik op het krat om een biertje te trekken"${sp ? ' disabled' : ''}>${KS_KRAT}</button>`
+        : `<div class="ks-krat">${KS_KRAT}</div>`}
+    </div>`;
+  let onder = '';
+  if (fase === 'start') onder = mag ? '<p class="ks-hint">Tik op het krat en trek een biertje.</p>'
+    : '<p class="ks-hint muted">Trainers doen niet mee aan de kantinezaken.</p>';
+  else if (fase === 'veilig' || fase === 'bak') {
+    const kans = `<p class="m0 small">In dit krat zaten <b>${sp.aantal}× Gerstenatje</b> van de 24 flesjes: je had <b>${ksPct(sp.aantal)}</b> kans op een Gerstenatje.</p>`;
+    onder = bak
+      ? `<div class="card ks-uitslag bak" role="status"><b class="ks-kop">Gerstenatje: trek een bak!</b>${kans}
+          <p class="ks-timer">Je hebt nog: <b class="ks-klok num">${ksKlok(sp.einde - Date.now())}</b></p>
+          <div class="btn-row"><button class="btn primary" data-action="ks-afloop" data-v="getrokken">Bak getrokken</button>
+            <button class="btn ghost ks-weiger" data-action="ks-afloop" data-v="geweigerd">Adtje geweigerd</button></div></div>`
+      : `<div class="card ks-uitslag" role="status"><b class="ks-kop">${esc(sp.bijnaam)}: veilig!</b><p class="m0 small">Je hoeft geen bak te trekken.</p>${kans}
+          <button class="btn primary block" data-action="ks-opnieuw">Terug naar het krat</button></div>`;
+  }
+  return page(c, { sec: 'kantine', active: 'kratspin', title: 'Krat-spin', back: 'kantine', body: stage + onder });
 }
 
 // ═════════ TOEPEN ═════════

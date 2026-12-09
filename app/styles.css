@@ -672,20 +672,38 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 .dt-veel thead th { color: var(--muted); font-size: .6875rem; font-weight: 600; }
 
 /* ───────── Krat-spin ───────── */
-.ks-krat { position: relative; height: 108px; display: flex; align-items: flex-end; justify-content: center; overflow: hidden; background: var(--blue-soft); margin-bottom: 12px; padding: 0 0 12px; }
-.ks-fles { position: absolute; bottom: 12px; width: 22px; height: 58px; border-radius: 6px 6px 5px 5px; background: #1E7E43; border: 2px solid #14532D;
-  transform: translateY(40px); transition: transform .65s cubic-bezier(.22, 1, .36, 1); }
-.ks-fles::before { content: ''; position: absolute; left: 50%; top: -18px; width: 9px; height: 18px; margin-left: -4.5px; background: #1B6B3A; border-radius: 3px 3px 0 0; }
-.ks-krat.trekt .ks-fles { transform: translateY(-18px) rotate(-6deg); }
-.ks-bak { position: relative; z-index: 1; width: 128px; height: 42px; display: grid; place-items: center; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 800; font-size: .8125rem; letter-spacing: .06em; }
-.ks-rol { position: relative; overflow: hidden; height: 84px; border: 2px solid var(--blue); border-radius: 14px; background: #F8FAFC; margin-bottom: 12px; }
-.ks-streep { position: absolute; z-index: 2; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: var(--red); pointer-events: none; }
-.ks-track { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 8px; will-change: transform; }
-.ks-kaart { flex: 0 0 110px; height: 60px; display: grid; place-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); text-align: center; font-weight: 700; font-size: .8125rem; line-height: 1.2; }
-.ks-kaart.bak { border-color: var(--red); background: var(--red-soft); color: var(--red); }
-.ks-kaart.win { border: 2px solid var(--gold); box-shadow: 0 0 0 3px rgba(204, 168, 56, .3); }
-.ks-uitslag { display: grid; gap: 4px; background: var(--blue-soft); margin-bottom: 12px; }
+/* start: krat met ademhaling, flesje verstopt erachter · draait: krat zakt weg, flesje komt naar het midden · rolt/veilig/bak: eindbeeld */
+.ks-stage { position: relative; height: 340px; overflow: hidden; margin-bottom: 12px; }
+.ks-fles { position: absolute; z-index: 0; left: 50%; top: 6px; width: 132px; height: 330px; margin-left: -66px; transform: translateY(210px); }
+.ks-fles-in { position: relative; width: 100%; height: 100%; }
+.ks-fles-svg, .ks-krat-svg { display: block; width: 100%; height: 100%; }
+.ks-label { position: absolute; left: 13.5%; width: 73%; top: 52.5%; height: 27%; display: grid; place-items: center; padding: 0 4px; text-align: center;
+  font-weight: 900; font-size: .8125rem; line-height: 1.15; color: var(--text); }
+.ks-krat { position: absolute; z-index: 1; left: 50%; bottom: 0; width: 260px; height: 190px; margin-left: -130px; padding: 0; border: 0; background: none; cursor: pointer;
+  animation: ks-adem 2.6s ease-in-out infinite; transform-origin: 50% 100%; }
+button.ks-krat:active { filter: brightness(.92); }
+button.ks-krat:focus-visible { outline: 3px solid var(--red); outline-offset: 4px; border-radius: 8px; }
+.ks-krat:disabled { cursor: default; }
+.ks-stage[data-fase="draait"] .ks-krat { animation: ks-zak .9s cubic-bezier(.5, 0, .75, 0) forwards; }
+.ks-stage[data-fase="draait"] .ks-fles { animation: ks-op .9s cubic-bezier(.22, 1, .36, 1) forwards; }
+.ks-stage:is([data-fase="rolt"], [data-fase="veilig"], [data-fase="bak"]) .ks-krat { visibility: hidden; animation: none; }
+.ks-stage:is([data-fase="rolt"], [data-fase="veilig"], [data-fase="bak"]) .ks-fles { transform: none; }
+.ks-stage[data-fase="veilig"] .ks-fles-in { animation: ks-veer .7s cubic-bezier(.22, 1, .36, 1); filter: drop-shadow(0 0 14px rgba(20, 56, 124, .45)); }
+.ks-stage[data-fase="bak"] .ks-fles-in { animation: ks-tril .5s ease-in-out 2, ks-gloed 1.2s ease-in-out 1s infinite; filter: drop-shadow(0 0 14px rgba(224, 4, 16, .55)); }
+.ks-stage[data-fase="bak"] .ks-label { color: var(--red); }
+@keyframes ks-adem { 50% { transform: scale(1.025); } }
+@keyframes ks-zak { to { transform: translateY(240px); opacity: 0; } }
+.ks-stage[data-fase="start"] .ks-fles { visibility: hidden; }
+@keyframes ks-op { from { transform: translateY(210px); opacity: 0; } 30% { opacity: 1; } to { transform: none; } }
+@keyframes ks-veer { 0% { transform: none; } 40% { transform: translateY(-14px); } 70% { transform: translateY(3px); } 100% { transform: none; } }
+@keyframes ks-tril { 20% { transform: rotate(-5deg); } 40% { transform: rotate(5deg); } 60% { transform: rotate(-4deg); } 80% { transform: rotate(3deg); } }
+@keyframes ks-gloed { 50% { filter: drop-shadow(0 0 22px rgba(224, 4, 16, .85)); } }
+.ks-hint { text-align: center; font-weight: 700; margin: 0 0 12px; }
+.ks-uitslag { display: grid; gap: 6px; background: var(--blue-soft); margin-bottom: 12px; }
 .ks-uitslag.bak { background: var(--red-soft); border-color: var(--red); }
-.ks-uitslag.bak .b { color: var(--red); }
-.ks-naam { font-size: 1.5rem; font-weight: 900; }
-@media (prefers-reduced-motion: reduce) { .ks-fles, .ks-track { transition: none !important; } }
+.ks-kop { font-size: 1.25rem; font-weight: 900; color: var(--blue); }
+.ks-uitslag.bak .ks-kop { color: var(--red); }
+.ks-timer { margin: 4px 0; font-weight: 700; }
+.ks-klok { font-size: 1.5rem; color: var(--red); margin-left: 4px; }
+.ks-weiger { color: var(--red); border-color: var(--red); }
+@media (prefers-reduced-motion: reduce) { .ks-krat, .ks-fles, .ks-fles-in { animation: none !important; } }

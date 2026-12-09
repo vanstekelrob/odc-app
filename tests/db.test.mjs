@@ -389,7 +389,7 @@ assert.equal((await user(C, `select * from poll_votes where poll_id = $1`, [p1])
 assert.equal((await user(X, `select * from polls`)).length, 0, 'geen teamlid ziet niets');
 
 // ── Boetepot: uitdelen en verwijderen door spelercoach/coach, geen open of betaald ──
-assert.equal((await user(C, `select count(*)::int n from fine_types`))[0].n, 25, 'boetelijst staat erin');
+assert.equal((await user(C, `select count(*)::int n from fine_types`))[0].n, 26, 'boetelijst staat erin (25 + Adtje geweigerd)');
 await fails(user(C, `select fine_add($1, 'b3')`, [mA]), /alleen voor spelercoach/);
 await fails(user(B, `select fine_add($1, 'b99')`, [mA]), /onbekende boete/);
 await fails(user(B, `select fine_add($1, 'b3')`, [gast]), /alleen voor spelers/);
@@ -433,7 +433,7 @@ await fails(user(B, `select fine_type_save(null, 'geel', 5)`), /staat al/);
 await user(B, `select fine_type_save('b1', 'Te laat (training)', 3)`);
 assert.equal((await user(C, `select bedrag::float b from fine_types where id = 'b1'`))[0].b, 3, 'bedrag gewijzigd');
 const nieuw = (await user(B, `select fine_type_save('', 'Telefoon in de kleedkamer', 2.5) id`))[0].id;
-assert.equal(nieuw, 'b26', 'nieuwe boete krijgt het volgende nummer');
+assert.equal(nieuw, 'b27', 'nieuwe boete krijgt het volgende nummer (b26 = Adtje geweigerd)');
 await user(B, `select fine_add($1, $2)`, [mA, nieuw]);
 await user(B, `select fine_type_delete($1)`, [nieuw]);
 assert.equal((await user(C, `select naam from fines where member_id = $1 and naam = 'Telefoon in de kleedkamer'`, [mA])).length, 1, 'uitgedeelde boete blijft na weghalen uit de lijst');
@@ -601,6 +601,24 @@ assert.equal((await db.query(`select count(*)::int n from audit_log where action
   await fails(user(K, `insert into krat_spins (member_id, bijnaam, aantal) values ($1, 'Pintje', 1)`, [mA]), /permission denied/);
   assert.equal((await user(K, `select count(*)::int n from krat_spins`))[0].n, 1, 'teamleden lezen de spins');
   assert.equal((await user(X, `select count(*)::int n from krat_spins`))[0].n, 0, 'buitenstaanders niet');
+  // Adtje: alleen je eigen Gerstenatje, één keer, binnen 5 minuten; geweigerd = boete in de pot
+  const [{ id: kid }] = await service(`select id from members where user_id = $1`, [K]);
+  const spin = async (naam, geleden = '0 seconds') => (await service(`insert into krat_spins (member_id, bijnaam, aantal, created_at) values ($1, $2, 1, now() - $3::interval) returning id`, [kid, naam, geleden]))[0].id;
+  const boetes = async () => (await service(`select count(*)::int n from fines where member_id = $1 and naam = 'Adtje geweigerd' and bedrag = 10`, [kid]))[0].n;
+  assert.equal(r.id > 0, true, 'krat_spin geeft het id terug');
+  await fails(user(K, `select krat_afloop($1, 'geweigerd')`, [await spin('Pintje')]), /niet jouw Gerstenatje/);
+  const g1 = await spin('Gerstenatje');
+  await fails(user(TR, `select krat_afloop($1, 'geweigerd')`, [g1]), /niet jouw Gerstenatje/);
+  await fails(user(K, `select krat_afloop($1, 'weet niet')`, [g1]), /kies Bak getrokken/);
+  await user(K, `select krat_afloop($1, 'getrokken')`, [g1]);
+  await fails(user(K, `select krat_afloop($1, 'geweigerd')`, [g1]), /al afgerond/);
+  assert.equal(await boetes(), 0, 'bak getrokken: geen boete');
+  const g2 = await spin('Gerstenatje');
+  await user(K, `select krat_afloop($1, 'geweigerd')`, [g2]);
+  assert.equal(await boetes(), 1, 'adtje geweigerd: boete van 10 euro');
+  await fails(user(K, `select krat_afloop($1, 'geweigerd')`, [await spin('Gerstenatje', '6 minutes')]), /tijd is om/);
+  assert.equal(await boetes(), 1, 'na de tijd: geen boete');
+  await fails(user(K, `update krat_spins set afloop = 'getrokken'`), /permission denied/);
 }
 
 // ── Account weg = lid weg (definitief verwijderen) ──

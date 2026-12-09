@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
-import { KS_LAND, sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
+import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
@@ -40,7 +40,7 @@ const state = {
   luSel: null,              // gekozen plek of speler bij tikken
   toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
   darts: { ...DT.load(localStorage), invoer: '', fout: null }, // dartcounter: alleen op dit toestel
-  spin: null,               // krat-spin: { krat, pak, bijnaam, aantal, klaar } van je laatste spin op dit scherm
+  spin: null,               // krat-spin: { id, krat, pak, bijnaam, aantal, fase, label, opgekomen, einde } van je lopende spin
   motmEdit: null,           // wedstrijd-id waarvan je je MotM-keuze aan het wijzigen bent
   dc: { tekst: '', melding: null, plan: null, done: null }, // Don Carlo: de zin, wat hij niet begreep, het voorstel, het laatste resultaat (met ongedaan maken)
 };
@@ -382,9 +382,6 @@ function render() {
     bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
   }
   after?.();
-  // krat-spin: de rol blijft op het getrokken flesje staan (via JS: de CSP staat geen style-attribuut toe)
-  const ks = state.spin?.klaar && document.querySelector('.ks-track');
-  if (ks && state.spin.x != null) ks.style.transform = `translateX(${-state.spin.x}px)`;
 }
 
 // ───────── Pagina's ─────────
@@ -630,6 +627,16 @@ async function saveSeason(form) {
 }
 
 // ───────── Acties ─────────
+// Krat-spin: de 5-minutenklok bij Gerstenatje tikt zonder de pagina opnieuw te tekenen; op nul: geen boete, terug naar het krat.
+let ksKlokId = 0;
+function ksTik() {
+  const sp = state.spin;
+  if (!sp?.einde || sp.fase !== 'uitslag') return clearInterval(ksKlokId);
+  const rest = sp.einde - Date.now();
+  if (rest <= 0) { clearInterval(ksKlokId); state.spin = null; render(); toast('Tijd is om'); return; }
+  const k = document.querySelector('.ks-klok');
+  if (k) k.textContent = ksKlok(rest);
+}
 async function refresh() { await loadCore(); if (!state.me) return renderNoMember(); render(); }
 async function adminAction(btn, id, question, fn, { keepOpen = true } = {}) {
   if (question && !confirm(question)) return;
@@ -735,20 +742,40 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('poll_delete', { p_id: p.id })); return true; });
     if (ok) { await busy(null, refresh); toast('Poll verwijderd'); }
   },
-  // ── Krat-spin: de database vult en schudt het krat en trekt; hier alleen de rol die erop uitkomt ──
+  // ── Krat-spin: de database vult en schudt het krat en trekt; hier het flesje en de bijnamen die in het label flitsen ──
   'kratspin': async (el) => {
     const r = await busy(el, async () => must(await sb.rpc('krat_spin')));
     if (!r) return;
-    state.spin = { ...r, klaar: false }; render();
-    const track = document.querySelector('.ks-track'), kaart = track?.children[KS_LAND + r.pak];
-    const rustig = matchMedia('(prefers-reduced-motion: reduce)').matches;
-    if (kaart) {
-      const x = kaart.offsetLeft + kaart.offsetWidth / 2 - track.parentElement.clientWidth / 2 + (Math.random() - 0.5) * kaart.offsetWidth * 0.6;
-      state.spin.x = x;
-      requestAnimationFrame(() => { track.style.transition = rustig ? 'none' : 'transform 3.4s cubic-bezier(.12,.84,.18,1)'; track.style.transform = `translateX(${-x}px)`; });
+    clearInterval(ksKlokId);
+    state.spin = { ...r, fase: 'draait', label: '' }; render();
+    const rustig = matchMedia('(prefers-reduced-motion: reduce)').matches, nog = () => state.spin?.id === r.id;
+    // de reeks loopt door het echte krat en eindigt op het getrokken flesje: eerst snel, dan steeds trager
+    const stappen = rustig ? 1 : 36;
+    let t = rustig ? 0 : 250;
+    for (let i = 0; i < stappen; i++) {
+      const naam = r.krat[(((r.pak - (stappen - 1 - i)) % 24) + 24) % 24];
+      if (!rustig) t += 40 + 360 * (i / (stappen - 1)) ** 3;
+      setTimeout(() => { if (!nog()) return; state.spin.label = naam; const l = document.querySelector('.ks-label'); if (l) l.textContent = naam; }, t);
     }
-    setTimeout(() => { state.spin.klaar = true; render(); busy(null, refresh); }, rustig ? 50 : 3600); // eerst de uitslag, dan de recente spins bijwerken
+    // flesje staat: vanaf nu tekent een render het eindbeeld (geen nieuwe opkomst); intussen de teamdata bijwerken
+    setTimeout(() => { if (!nog()) return; state.spin.opgekomen = true; document.querySelector('.ks-stage')?.setAttribute('data-fase', 'rolt'); busy(null, refresh); }, rustig ? 0 : 900);
+    setTimeout(() => {
+      if (!nog()) return;
+      state.spin.fase = 'uitslag';
+      if (r.bijnaam === KS_BAK) { state.spin.einde = Date.now() + 5 * 60000; ksKlokId = setInterval(ksTik, 1000); }
+      render();
+    }, t + (rustig ? 50 : 450));
   },
+  'ks-afloop': async (el) => {
+    const sp = state.spin, v = el.dataset.v;
+    if (!sp) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('krat_afloop', { p_spin: sp.id, p_afloop: v })); return true; });
+    if (!ok) return;
+    clearInterval(ksKlokId); state.spin = null;
+    toast(v === 'geweigerd' ? 'Adtje geweigerd: de boete staat in de boetepot' : 'Bak getrokken, proost!');
+    await busy(null, refresh);
+  },
+  'ks-opnieuw': () => { state.spin = null; render(); },
   // ── Kratjes, uitslag, correcties (spelercoach en coach) ──
   'crate': async (el) => {
     const id = idOfKey(el.dataset.key), up = el.dataset.d === '1';
