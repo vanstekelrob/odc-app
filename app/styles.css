@@ -476,6 +476,7 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .k-label { font-size: .625rem; font-weight: 700; text-transform: uppercase; letter-spacing: .04em; color: var(--blue); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w.red .k-label { color: var(--red); }
 .k-value { font-family: var(--font-num); font-size: 1.375rem; font-weight: 700; line-height: 1.1; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.k-value .k-naam { display: block; font-size: 1rem; white-space: normal; overflow-wrap: anywhere; } /* lange bijnamen (krat-spin) passen op twee regels */
 .k-sub { font-size: .6875rem; color: var(--muted); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .w-empty { color: var(--muted); font-size: .875rem; margin: auto 0; }
 .wl { list-style: none; margin: 0; padding: 0; display: grid; }
@@ -669,3 +670,22 @@ textarea { font: inherit; resize: vertical; min-height: 96px; }
 .dt-veel th, .dt-veel td { text-align: center; font-size: .8125rem; }
 .dt-veel th:first-child { text-align: left; max-width: 110px; }
 .dt-veel thead th { color: var(--muted); font-size: .6875rem; font-weight: 600; }
+
+/* ───────── Krat-spin ───────── */
+.ks-krat { position: relative; height: 108px; display: flex; align-items: flex-end; justify-content: center; overflow: hidden; background: var(--blue-soft); margin-bottom: 12px; padding: 0 0 12px; }
+.ks-fles { position: absolute; bottom: 12px; width: 22px; height: 58px; border-radius: 6px 6px 5px 5px; background: #1E7E43; border: 2px solid #14532D;
+  transform: translateY(40px); transition: transform .65s cubic-bezier(.22, 1, .36, 1); }
+.ks-fles::before { content: ''; position: absolute; left: 50%; top: -18px; width: 9px; height: 18px; margin-left: -4.5px; background: #1B6B3A; border-radius: 3px 3px 0 0; }
+.ks-krat.trekt .ks-fles { transform: translateY(-18px) rotate(-6deg); }
+.ks-bak { position: relative; z-index: 1; width: 128px; height: 42px; display: grid; place-items: center; border-radius: 8px; background: var(--blue); color: #fff; font-weight: 800; font-size: .8125rem; letter-spacing: .06em; }
+.ks-rol { position: relative; overflow: hidden; height: 84px; border: 2px solid var(--blue); border-radius: 14px; background: #F8FAFC; margin-bottom: 12px; }
+.ks-streep { position: absolute; z-index: 2; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: var(--red); pointer-events: none; }
+.ks-track { display: flex; align-items: center; gap: 8px; height: 100%; padding: 0 8px; will-change: transform; }
+.ks-kaart { flex: 0 0 110px; height: 60px; display: grid; place-items: center; padding: 4px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); text-align: center; font-weight: 700; font-size: .8125rem; line-height: 1.2; }
+.ks-kaart.bak { border-color: var(--red); background: var(--red-soft); color: var(--red); }
+.ks-kaart.win { border: 2px solid var(--gold); box-shadow: 0 0 0 3px rgba(204, 168, 56, .3); }
+.ks-uitslag { display: grid; gap: 4px; background: var(--blue-soft); margin-bottom: 12px; }
+.ks-uitslag.bak { background: var(--red-soft); border-color: var(--red); }
+.ks-uitslag.bak .b { color: var(--red); }
+.ks-naam { font-size: 1.5rem; font-weight: 900; }
+@media (prefers-reduced-motion: reduce) { .ks-fles, .ks-track { transition: none !important; } }

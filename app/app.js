@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
-import { sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
+import { KS_LAND, sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
@@ -40,6 +40,7 @@ const state = {
   luSel: null,              // gekozen plek of speler bij tikken
   toep: T.load(localStorage), // toep-scorebord: alleen op dit toestel
   darts: { ...DT.load(localStorage), invoer: '', fout: null }, // dartcounter: alleen op dit toestel
+  spin: null,               // krat-spin: { krat, pak, bijnaam, aantal, klaar } van je laatste spin op dit scherm
   motmEdit: null,           // wedstrijd-id waarvan je je MotM-keuze aan het wijzigen bent
   dc: { tekst: '', melding: null, plan: null, done: null }, // Don Carlo: de zin, wat hij niet begreep, het voorstel, het laatste resultaat (met ongedaan maken)
 };
@@ -167,7 +168,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers, spins] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -194,6 +195,7 @@ async function loadCore() {
     sb.rpc('motm_stand').then(must),
     sb.from('motm_votes').select('wedstrijd_id,keuze').then(must), // RLS: alleen je eigen stem
     sb.from('match_drivers').select('wedstrijd_id,member_id').then(must),
+    sb.from('krat_spins').select('member_id,bijnaam,aantal').order('id', { ascending: false }).limit(8).then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -209,6 +211,8 @@ async function loadCore() {
   applyAttendance(attendance);
   applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
+  const mk = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  state.demo.kratspins = spins.map((r) => ({ ...r, speler: mk.get(r.member_id) })).filter((r) => r.speler);
   applyMotm(motmRounds, motmMine);
   applyDrivers(drivers);
   applyFines(fineTypes, fines);
@@ -343,7 +347,7 @@ function ctx() {
     D: state.demo, members, realMembers: state.members, byKey, me: state.me, meKey: state.me.username, avatar,
     canEdit: ['spelercoach', 'coach', 'trainer'].includes(state.me.role), isAdmin: state.me.is_admin,
     ui: state.ui, home: state.home, read: state.read, today: localDate(),
-    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep, darts: state.darts, motmEdit: state.motmEdit,
+    lu: state.lu, luDraft: state.luDraft, luGast: state.luGast, luSel: state.luSel, toep: state.toep, darts: state.darts, spin: state.spin, motmEdit: state.motmEdit,
   };
 }
 
@@ -378,6 +382,9 @@ function render() {
     bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
   }
   after?.();
+  // krat-spin: de rol blijft op het getrokken flesje staan (via JS: de CSP staat geen style-attribuut toe)
+  const ks = state.spin?.klaar && document.querySelector('.ks-track');
+  if (ks && state.spin.x != null) ks.style.transform = `translateX(${-state.spin.x}px)`;
 }
 
 // ───────── Pagina's ─────────
@@ -727,6 +734,20 @@ const ACTIONS = {
     if (!p || !confirm(`Poll "${p.vraag}" verwijderen? De stemmen gaan ook weg.`)) return;
     const ok = await busy(el, async () => { must(await sb.rpc('poll_delete', { p_id: p.id })); return true; });
     if (ok) { await busy(null, refresh); toast('Poll verwijderd'); }
+  },
+  // ── Krat-spin: de database vult en schudt het krat en trekt; hier alleen de rol die erop uitkomt ──
+  'kratspin': async (el) => {
+    const r = await busy(el, async () => must(await sb.rpc('krat_spin')));
+    if (!r) return;
+    state.spin = { ...r, klaar: false }; render();
+    const track = document.querySelector('.ks-track'), kaart = track?.children[KS_LAND + r.pak];
+    const rustig = matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (kaart) {
+      const x = kaart.offsetLeft + kaart.offsetWidth / 2 - track.parentElement.clientWidth / 2 + (Math.random() - 0.5) * kaart.offsetWidth * 0.6;
+      state.spin.x = x;
+      requestAnimationFrame(() => { track.style.transition = rustig ? 'none' : 'transform 3.4s cubic-bezier(.12,.84,.18,1)'; track.style.transform = `translateX(${-x}px)`; });
+    }
+    setTimeout(() => { state.spin.klaar = true; render(); busy(null, refresh); }, rustig ? 50 : 3600); // eerst de uitslag, dan de recente spins bijwerken
   },
   // ── Kratjes, uitslag, correcties (spelercoach en coach) ──
   'crate': async (el) => {

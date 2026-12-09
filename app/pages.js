@@ -23,8 +23,8 @@ export const SECTIONS = {
     pages: [['agenda', 'Overzicht'], ['agenda/lijst', 'Agenda'], ['rijschema', 'Rijschema']] },
   team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf en spelerskaarten',
     pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
-  kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes, toepen en darts',
-    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['toepen', 'Toepen'], ['darts', 'Darts']] },
+  kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes, krat-spin, toepen en darts',
+    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['kratspin', 'Krat-spin'], ['toepen', 'Toepen'], ['darts', 'Darts']] },
   polls: { title: 'Polls', icon: 'news', nav: 'meer', desc: 'Stemmen over teamzaken',
     pages: [['polls', 'Polls']] },
 };
@@ -613,6 +613,9 @@ function hubKantine(c) {
     panel({ href: 'kratjes', title: 'Kratjes', more: 'Volgorde', body: order.length ? `
       <p class="m0 small muted">Aan de beurt</p><div class="who big">${av(c, order[0].key, '')}<b class="ell">${esc(nm(c, order[0].key))}</b></div>
       <p class="m0 small">Daarna: ${order.slice(1, 3).map((o) => esc(sn(c, o.key))).join(', ')}</p>` : '<p class="muted m0">Nog niemand.</p>' }),
+    panel({ href: 'kratspin', title: 'Krat-spin', more: 'Trekken', body: c.D.kratspins[0]
+      ? `<p class="m0 small muted">Laatste: ${esc(sn(c, c.D.kratspins[0].speler))}</p><b>${esc(c.D.kratspins[0].bijnaam)}</b>`
+      : '<b class="toep-cta">Trek een biertje!</b>' }),
     panel({ href: 'toepen', title: 'Toepen', more: tp ? 'Verder spelen' : 'Starten', body: tp
       ? `<b>${tp.klaar ? (tp.winnaar ? `${esc(tp.winnaar)} won het potje` : 'Potje klaar') : 'Er loopt een potje'}</b><p class="m0 small muted">${plural(tp.spelers.length, 'speler', 'spelers')} · ${T.actief(tp).length} nog in</p>`
       : '<b class="toep-cta">Begin een potje!</b>' }),
@@ -674,6 +677,33 @@ function pageKratjes(c) {
     <p class="muted small">Wie het minst heeft gehaald is aan de beurt; bij gelijk aantal wie het langst geleden haalde, daarna op naam. Coaches en gastplekken doen niet mee.</p>
     ${c.canEdit ? '<p class="muted small">+ registreert een gehaald kratje (vandaag), − haalt het laatste kratje van die speler weg.</p>' : ''}`;
   return page(c, { sec: 'kantine', active: 'kratjes', title: 'Kratjes', back: 'kantine', body });
+}
+
+// ═════════ KRAT-SPIN ═════════
+// Idee Rob 2026-12-09: elke spin een vers krat van 24 flesjes (23 willekeurige bijnamen + 1 gegarandeerd Gerstenatje),
+// geschud; de database trekt er één uit. Gerstenatje = bak trekken. De rol toont het echte krat (3× achter elkaar).
+export const KS_BAK = 'Gerstenatje';
+export const KS_NAMEN = ['Biertje?', 'Goudgele Rakker', 'Pilske?', 'Koude Kletser', 'Pintje', 'Pilsie', 'Bierie', 'Heinie', 'Bierke', KS_BAK];
+export const KS_LAND = 48; // landt in de derde ronde van het krat: kaart 48 + het getrokken flesje
+const ksPct = (n) => `${(Math.round((n / 24) * 1000) / 10).toLocaleString('nl-NL')}%`;
+const ksKaart = (n, extra = '') => `<span class="ks-kaart${n === KS_BAK ? ' bak' : ''}${extra}">${esc(n)}</span>`;
+function pageKratspin(c) {
+  const sp = c.spin, mag = FINE_ROLES.includes(c.me.role);
+  const strip = sp ? [...sp.krat, ...sp.krat, ...sp.krat].map((n, i) => ksKaart(n, sp.klaar && i === KS_LAND + sp.pak ? ' win' : '')).join('') : KS_NAMEN.map((n) => ksKaart(n)).join('');
+  const uitslag = sp?.klaar ? `<div class="card ks-uitslag${sp.bijnaam === KS_BAK ? ' bak' : ''}" role="status">
+      <span class="kicker-dark">Getrokken bijnaam</span><b class="ks-naam">${esc(sp.bijnaam)}</b>
+      <p class="m0 b">${sp.bijnaam === KS_BAK ? 'Gerstenatje: bak trekken!' : 'Veilig: geen bak trekken.'}</p>
+      <p class="m0 small">In dit krat zaten <b>${sp.aantal}× Gerstenatje</b> van de 24 flesjes: je had <b>${ksPct(sp.aantal)}</b> kans op een Gerstenatje.</p></div>` : '';
+  const recent = c.D.kratspins.filter((r) => c.byKey.has(r.speler));
+  const body = `<div class="card ks-krat${sp && !sp.klaar ? ' trekt' : ''}" aria-hidden="true"><span class="ks-fles"></span><span class="ks-bak">ODC · KRAT</span></div>
+    <div class="ks-rol" aria-label="Bijnamen in het krat"><span class="ks-streep"></span><div class="ks-track">${strip}</div></div>
+    ${uitslag}
+    ${mag ? `<button class="btn primary block" data-action="kratspin"${sp && !sp.klaar ? ' disabled' : ''}>${icon('beer')}Trek een biertje uit het krat</button>`
+      : '<p class="muted small">Trainers doen niet mee aan de kantinezaken; je kunt wel zien wat er getrokken wordt.</p>'}
+    ${h2('Recente spins')}${recent.length ? `<div class="list">${recent.map((r) => `<div class="row static">${av(c, r.speler)}<span class="grow"><span class="name">${esc(r.bijnaam)}</span>
+      <span class="muted small">${esc(sn(c, r.speler))} · ${r.aantal}× Gerstenatje in het krat (${ksPct(r.aantal)})</span></span>${r.bijnaam === KS_BAK ? badge('red', 'Bak trekken') : badge('blue', 'Veilig')}</div>`).join('')}</div>` : empty('Nog niemand heeft getrokken.', 'beer')}
+    <p class="muted small">Elk krat heeft 24 flesjes: 23 willekeurig uit de tien bijnamen en altijd minstens één Gerstenatje. Gemiddeld zitten er 3,3 in, dus ongeveer 13,75% kans per spin.</p>`;
+  return page(c, { sec: 'kantine', active: 'kratspin', title: 'Krat-spin', back: 'kantine', body });
 }
 
 // ═════════ TOEPEN ═════════
@@ -988,6 +1018,9 @@ export const WIDGETS = {
     render: (c, size) => { const o = S.crateOrder(c.D, kantineLeden(c).map((m) => m.username), (k) => nm(c, k)); if (!o.length) return null;
       if (size === 'klein') return mini('Kratje', esc(sn(c, o[0].key)), 'aan de beurt');
       return listRows(o.slice(0, 8).map((x, i) => `<li class="${i === 0 ? 'hl' : ''}"><span class="pos num">${i + 1}</span><span class="grow ell">${esc(sn(c, x.key))}</span><b class="num">${x.n}</b></li>`)); } },
+  kratspin: { title: 'Krat-spin', hub: 'kantine', href: 'kratspin', sizes: ['klein'], desc: 'Laatst getrokken bijnaam; tik om zelf een biertje te trekken',
+    render: (c) => { const r = c.D.kratspins.find((x) => c.byKey.has(x.speler));
+      return r ? mini('Krat-spin', `<span class="k-naam${r.bijnaam === KS_BAK ? ' red' : ''}">${esc(r.bijnaam)}</span>`, `${esc(sn(c, r.speler))} · ${ksPct(r.aantal)} kans`) : mini('Krat-spin', 'Trek', 'een biertje'); } },
   toepen: { title: 'Toepen', hub: 'kantine', href: 'toepen', sizes: ['klein'], desc: 'Meteen naar het toepscherm: het lopende potje of een nieuw potje',
     render: (c) => { const p = c.toep.potje;
       if (!p) return mini('Toepen', 'Start', 'nieuw potje');
@@ -1083,6 +1116,7 @@ export function sectionRoute(c, r) {
     case 'kantine': return one(hubKantine(c));
     case 'boetepot': return one(pageBoetepot(c, b ?? ''));
     case 'kratjes': return one(pageKratjes(c));
+    case 'kratspin': return one(pageKratspin(c));
     case 'toepen': return one(pageToepen(c, b ?? ''));
     case 'darts': return one(pageDarts(c));
     case 'nieuws': return { redirect: '#/polls' }; // oude links en bladwijzers
@@ -1092,7 +1126,7 @@ export function sectionRoute(c, r) {
   }
 }
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
-  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', toepen: 'kantine' };
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', kratspin: 'kantine', toepen: 'kantine' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING (eigen opstelling: iedereen; wedstrijdkaart: coaches maken hem definitief) ═════════

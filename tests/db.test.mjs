@@ -587,6 +587,22 @@ assert.equal((await db.query(`select count(*)::int n from members`)).rows[0].n, 
 assert.equal((await db.query(`select count(*)::int n from fine_types`)).rows[0].n > 0, true, 'boetelijst blijft');
 assert.equal((await db.query(`select count(*)::int n from audit_log where action = 'nieuw_seizoen'`)).rows[0].n, 1, 'in het logboek');
 
+// ── Krat-spin: krat van 24 met minstens één Gerstenatje; alleen kantineleden; niet sneller dan de rol ──
+{
+  const [{ user_id: K }] = await service(`select user_id from members where role in ('speler', 'spelercoach', 'coach') and user_id is not null limit 1`);
+  const [{ r }] = await user(K, `select krat_spin() r`);
+  assert.equal(r.krat.length, 24, 'krat van 24 flesjes');
+  assert.equal(r.aantal, r.krat.filter((n) => n === 'Gerstenatje').length, 'aantal Gerstenatjes klopt');
+  assert.ok(r.aantal >= 1 && r.pak >= 0 && r.pak < 24 && r.krat[r.pak] === r.bijnaam, 'getrokken flesje komt uit het krat');
+  await fails(user(K, `select krat_spin()`), /even wachten/);
+  const [{ user_id: TR }] = await service(`select user_id from members where role = 'trainer' and user_id is not null limit 1`);
+  await fails(user(TR, `select krat_spin()`), /alleen voor spelers/); // trainer
+  await fails(user(X, `select krat_spin()`), /alleen voor spelers/); // geen teamlid
+  await fails(user(K, `insert into krat_spins (member_id, bijnaam, aantal) values ($1, 'Pintje', 1)`, [mA]), /permission denied/);
+  assert.equal((await user(K, `select count(*)::int n from krat_spins`))[0].n, 1, 'teamleden lezen de spins');
+  assert.equal((await user(X, `select count(*)::int n from krat_spins`))[0].n, 0, 'buitenstaanders niet');
+}
+
 // ── Account weg = lid weg (definitief verwijderen) ──
 await db.query(`delete from auth.users where id = $1`, [C]);
 assert.equal((await db.query(`select count(*)::int n from members where id = $1`, [mC])).rows[0].n, 0);
