@@ -609,6 +609,7 @@ const LOG_TEXT = {
   wedstrijd_verplaatst: (a, _t, d) => `${a} verplaatste de wedstrijd tegen ${d.tegenstander} van ${d.was} naar ${d.datum}`,
   wedstrijd_afgelast: (a, _t, d) => `${a} gelastte de wedstrijd tegen ${d.tegenstander} van ${d.datum} af`,
   wedstrijd_terug: (a, _t, d) => `${a} liet de wedstrijd tegen ${d.tegenstander} van ${d.datum} toch doorgaan`,
+  wedstrijd_weg: (a, _t, d) => `${a} haalde de wedstrijd tegen ${d.tegenstander} (${d.datum}) weg uit het programma`,
   competitie_nieuw: (a, _t, d) => `${a} zette ${d.thuis} – ${d.uit} (${d.datum}) bij de overige resultaten${d.voor == null ? '' : `: ${d.voor}-${d.tegen}`}`,
   competitie_gewijzigd: (a, _t, d) => `${a} wijzigde ${d.thuis} – ${d.uit} (${d.datum})${d.voor == null ? '' : `: ${d.voor}-${d.tegen}`}`,
   competitie_weg: (a, _t, d) => `${a} haalde ${d.thuis} – ${d.uit} (${d.datum}) weg bij de overige resultaten`,
@@ -936,6 +937,12 @@ const ACTIONS = {
     const l = state.demo.overige.find((x) => x.id === el.dataset.id);
     if (!confirm(`${l.thuis} – ${l.uit} van ${dShort(l.datum)} weghalen? Het logboek bewaart dat hij is weggehaald.`)) return;
     const ok = await busy(el, async () => { must(await sb.rpc('league_match_delete', { p_id: l.id })); return true; });
+    if (ok) { sheet.close(); await busy(null, refresh); toast('Weggehaald'); }
+  },
+  'match-del': async (el) => {
+    const w = state.demo.wedstrijden.find((x) => x.id === el.dataset.id);
+    if (!confirm(`De wedstrijd tegen ${w.tegenstander} van ${dShort(w.datum)} weghalen? Aanmeldingen, opstelling en rijders gaan mee weg. Het logboek bewaart dat hij is weggehaald.`)) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('match_delete', { p_id: w.id })); return true; });
     if (ok) { sheet.close(); await busy(null, refresh); toast('Weggehaald'); }
   },
   // ── Don Carlo (spelercoach en coach) ──
@@ -1761,11 +1768,14 @@ async function saveActivity(form) {
 // Teamnamen om uit te kiezen: alle teams die al in de stand staan (zo blijft de spelling gelijk).
 const teamOptions = (skip = []) => `<datalist id="teams">${standings(state.demo).map((t) => t.team).filter((n) => !skip.includes(n))
   .map((n) => `<option value="${esc(n)}"></option>`).join('')}</datalist>`;
+// Eigen team: zelfde regel als is_eigen_team in de database (volledige naam of eerste woord, zonder leestekens)
+const kaal = (n) => n.toLowerCase().replace(/[^a-z0-9]/g, '');
+const eigenTeam = (n) => [kaal(state.demo.odc), kaal(state.demo.odc.trim().split(' ')[0])].includes(kaal(n));
 function openMatchSheet(w, pre = null) {
   const v = { ...(w ?? { datum: '', tijd: '', tegenstander: '', odcThuis: true, locatie: { naam: '' } }), ...(pre && { datum: pre.datum, tijd: pre.tijd, locatie: { naam: pre.locatie } }) };
   sheet.innerHTML = `<div class="sheet-body">
     <div class="sheet-head"><div class="grow"><h2>${w ? 'Wedstrijd wijzigen of verplaatsen' : 'Wedstrijd toevoegen'}</h2>
-      <div class="muted small">${w ? 'Verplaatsen: kies een andere datum of tijd.' : 'Een al gespeelde wedstrijd kan ook; vul daarna de uitslag in op de wedstrijdkaart.'}</div></div></div>
+      <div class="muted small">${w ? `Verplaatsen: kies een andere datum of tijd.${w.status === 'gespeeld' ? '' : ' Bij een andere dag meldt iedereen zich opnieuw aan.'}` : 'Een al gespeelde wedstrijd kan ook; vul daarna de uitslag in op de wedstrijdkaart.'}</div></div></div>
     <form data-form="match" novalidate${w ? ` data-id="${esc(w.id)}"` : ''}>
       <label>Tegenstander <input type="text" name="tegenstander" value="${esc(v.tegenstander)}" required maxlength="60" list="teams" autocomplete="off"></label>
       ${teamOptions([state.demo.odc])}
@@ -1778,13 +1788,14 @@ function openMatchSheet(w, pre = null) {
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">${w ? 'Opslaan' : 'Toevoegen'}</button>
     </form>
+    ${w && w.status !== 'gespeeld' ? `<button class="btn ghost" data-action="match-del" data-id="${esc(w.id)}">${icon('x')}Wedstrijd weghalen</button>` : ''}
     <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
   if (!sheet.open) sheet.showModal();
 }
 async function saveMatch(form) {
   const f = new FormData(form), v = (k) => String(f.get(k) ?? '').trim(), id = form.dataset.id;
   if (!v('tegenstander')) return formError(form, 'Vul de tegenstander in.');
-  if (v('tegenstander').toLowerCase() === state.demo.odc.toLowerCase()) return formError(form, 'ODC kan niet tegen zichzelf spelen.');
+  if (eigenTeam(v('tegenstander'))) return formError(form, 'ODC kan niet tegen zichzelf spelen.');
   if (!v('datum')) return formError(form, 'Kies een datum.');
   formError(form);
   const args = { p_datum: v('datum'), p_tijd: v('tijd') || null, p_tegenstander: v('tegenstander'), p_thuis: v('thuis') === '1', p_locatie: v('locatie') || null };
@@ -1828,10 +1839,10 @@ function openLeagueSheet(l, pre = null) {
 async function saveLeague(form) {
   const f = new FormData(form), v = (k) => String(f.get(k) ?? '').trim(), id = form.dataset.id;
   const score = (k) => (v(k) === '' ? null : Number(v(k)));
-  const voor = score('voor'), tegen = score('tegen'), odc = state.demo.odc.toLowerCase();
+  const voor = score('voor'), tegen = score('tegen');
   if (!v('thuis') || !v('uit')) return formError(form, 'Vul beide teams in.');
   if (v('thuis').toLowerCase() === v('uit').toLowerCase()) return formError(form, 'Een team kan niet tegen zichzelf spelen.');
-  if ([v('thuis'), v('uit')].some((n) => n.toLowerCase() === odc)) return formError(form, 'Wedstrijden van ODC voeg je toe bij Programma.');
+  if ([v('thuis'), v('uit')].some(eigenTeam)) return formError(form, 'Wedstrijden van ODC voeg je toe bij Programma.');
   if (!v('datum')) return formError(form, 'Kies een datum.');
   if ((voor === null) !== (tegen === null)) return formError(form, 'Vul beide scores in, of laat ze allebei leeg.');
   if ([voor, tegen].some((n) => n !== null && !(Number.isInteger(n) && n >= 0 && n <= 30))) return formError(form, 'Vul een geldige uitslag in (0 tot 30).');

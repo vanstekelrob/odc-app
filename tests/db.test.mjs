@@ -202,6 +202,11 @@ await user(B, `select activity_cancel($1, true)`, [act]);
 await fails(user(C, `select set_my_attendance($1, 'nee')`, [act]), /afgelast/);
 await user(B, `select activity_cancel($1, false)`, [act]);
 await user(C, `select set_my_attendance($1, 'nee')`, [act]);
+const aanw = async (id) => (await db.query(`select count(*)::int n from attendance where activiteit_id = $1`, [id])).rows[0].n;
+await user(B, `select activity_update($1, 'overig', 'Teamavond', $2, '20:00', 'Kantine')`, [act, morgen]);
+assert.equal(await aanw(act), 1, 'activiteit: andere tijd, aanmeldingen blijven');
+await user(B, `select activity_update($1, 'overig', 'Teamavond', current_date + 2, '20:00', 'Kantine')`, [act]);
+assert.equal(await aanw(act), 0, 'activiteit: andere dag, opnieuw aanmelden');
 await fails(user(C, `select set_my_attendance('00000000-0000-0000-0000-000000000000', 'ja')`), /onbekende activiteit/);
 // begonnen: aanwezigheid, wijzigen en afgelasten kunnen niet meer
 await db.query(`update activities set datum = current_date - 1 where id = $1`, [act]);
@@ -209,7 +214,7 @@ await fails(user(C, `select set_my_attendance($1, 'ja')`, [act]), /tot het begin
 await fails(user(B, `select activity_update($1, 'overig', 'X', $2, null, null)`, [act, morgen]), /al begonnen/);
 await fails(user(B, `select activity_cancel($1, true)`, [act]), /al begonnen/);
 assert.deepEqual((await db.query(`select action from audit_log where action like 'activiteit%' order by id`)).rows.map((r) => r.action),
-  ['activiteit_nieuw', 'activiteit_gewijzigd', 'activiteit_afgelast', 'activiteit_terug'], 'logboek');
+  ['activiteit_nieuw', 'activiteit_gewijzigd', 'activiteit_afgelast', 'activiteit_terug', 'activiteit_gewijzigd', 'activiteit_gewijzigd'], 'logboek');
 await fails(user(B, `select require_editor()`), /permission denied/);
 await fails(user(B, `select check_activity('overig', 'x', current_date + 1, null, null)`), /permission denied/);
 
@@ -473,11 +478,33 @@ await fails(user(B, `select match_cancel($1, true)`, [wOud]), /al een uitslag/);
 assert.deepEqual((await db.query(`select action from audit_log where action like 'wedstrijd%' order by id`)).rows.map((r) => r.action),
   ['wedstrijd_nieuw', 'wedstrijd_nieuw', 'wedstrijd_verplaatst', 'wedstrijd_gewijzigd', 'wedstrijd_afgelast', 'wedstrijd_terug'], 'logboek wedstrijden');
 await fails(user(B, `select check_match(current_date, 'x', true)`), /permission denied/);
+// Simulatie 2026-12-09: ook "ODC" en andere schrijfwijzen; andere dag = opnieuw aanmelden; weghalen zonder uitslag
+await fails(user(B, `select match_add(current_date + 3, null, 'ODC', true, null)`), /tegen zichzelf/);
+await fails(user(B, `select match_add(current_date + 3, null, ' o.d.c. o23 3', true, null)`), /tegen zichzelf/);
+assert.equal((await db.query(`select is_eigen_team('ODC O23-2') a`)).rows[0].a, false, 'een ander ODC-team mag');
+await fails(user(B, `select is_eigen_team('ODC')`), /permission denied/);
+assert.equal(await aanw(wD), 1);
+await user(B, `select match_update($1, current_date + 4, '16:00', 'Team D2', false, 'Elders')`, [wD]);
+assert.equal(await aanw(wD), 1, 'wedstrijd: andere tijd, aanmeldingen blijven');
+await user(B, `select match_update($1, current_date + 5, '16:00', 'Team D2', false, 'Elders')`, [wD]);
+assert.equal(await aanw(wD), 0, 'wedstrijd: andere dag, opnieuw aanmelden');
+await db.query(`insert into attendance (member_id, activiteit_id, status) values ($1, $2, 'ja')`, [mC, wOud]);
+await user(B, `select match_update($1, current_date - 31, null, 'Team E', false, null)`, [wOud]);
+assert.equal(await aanw(wOud), 1, 'met uitslag: datum corrigeren laat de aanmeldingen staan');
+await fails(user(C, `select match_delete($1)`, [wD]), /alleen voor spelercoach/);
+await fails(user(B, `select match_delete($1)`, [wOud]), /al een uitslag/);
+await user(C, `select set_my_attendance($1, 'ja')`, [wD]);
+await user(B, `select match_delete($1)`, [wD]);
+assert.equal(await aanw(wD), 0, 'weghalen: aanmeldingen gaan mee');
+assert.equal((await db.query(`select count(*)::int n from matches where id = $1`, [wD])).rows[0].n, 0, 'weggehaald');
+await fails(user(B, `select match_delete($1)`, [wD]), /niet gevonden/);
+assert.equal((await db.query(`select details->>'tegenstander' t from audit_log where action = 'wedstrijd_weg'`)).rows[0].t, 'Team D2', 'logboek: weggehaald');
 
 // ── Overige resultaten: iedereen leest, de coach vult in; ODC hoort er niet in ──
 await fails(user(C, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', 1, 0)`), /alleen voor spelercoach/);
 await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'team a', null, null)`), /tegen zichzelf/);
 await fails(user(B, `select league_match_add(current_date - 2, null, 'ODC O23-3', 'Team B', null, null)`), /in het programma/);
+await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', ' odc', null, null)`), /in het programma/);
 await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', '', null, null)`), /beide teams/);
 await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', 1, null)`), /beide scores/);
 await fails(user(B, `select league_match_add(current_date - 2, null, 'Team A', 'Team B', -1, 0)`), /geldige uitslag/);
@@ -522,7 +549,8 @@ await user(A, `select admin_set_role($1, 'coach')`, [mD]);
 await user(A, `select admin_set_role($1, 'trainer')`, [mE]);
 const [{ h }] = (await db.query(`select extract(epoch from sluit - now()) / 3600 h from motm_rounds where wedstrijd_id = 'w1'`)).rows;
 assert.ok(h > 47.9 && h <= 48, 'stemming sluit 48 uur na de uitslag');
-assert.equal((await db.query(`select count(*)::int n from motm_rounds where wedstrijd_id = 'w3'`)).rows[0].n, 0, 'uitslag gewist = geen stemming');
+assert.equal((await db.query(`select count(*)::int n from motm_rounds where wedstrijd_id = 'w3'`)).rows[0].n, 1, 'uitslag gewist: stemming blijft bewaard');
+await fails(user(A, `select motm_vote('w3', $1)`, [mA]), /geen uitslag/);
 await fails(user(A, `select motm_vote('w1', $1)`, [mD]), /niet kiesbaar/); // coach
 await fails(user(A, `select motm_vote('w1', $1)`, [mE]), /niet kiesbaar/); // trainer
 await fails(user(A, `select motm_vote('w1', $1)`, [gast]), /niet kiesbaar/);
@@ -551,6 +579,21 @@ await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where
 assert.deepEqual(new Set((await user(C, `select winnaars from motm_stand() where wedstrijd_id = 'w2'`))[0].winnaars), new Set([mA, mC]), 'nog gelijk: allebei MotM');
 await db.query(`update motm_rounds set sluit = now() - interval '1 minute' where true`);
 assert.ok((await user(C, `select winnaars from motm_stand()`)).every((r) => r.winnaars !== null), 'gesloten rondes worden vastgezet');
+// Uitslag opnieuw na leegmaken (simulatie 2026-12-09): zonder stemmen een nieuwe stemming, met stemmen loopt hij door
+const r3 = async () => (await db.query(`select sluit, winnaars from motm_rounds where wedstrijd_id = 'w3'`)).rows[0];
+await user(B, `select set_match_result('w3', 0, 0, '[]')`);
+const open3 = await r3();
+assert.ok(open3.sluit > new Date(Date.now() + 47.9 * 3600e3) && open3.winnaars === null, 'zonder stemmen: nieuwe stemming van 48 uur');
+await user(D, `select motm_vote('w3', $1)`, [mA]);
+await user(B, `select clear_match_result('w3')`);
+await fails(user(D, `select motm_vote('w3', $1)`, [mC]), /geen uitslag/);
+await user(B, `select set_match_result('w3', 1, 0, $1)`, [goals([{ door: mA, assist: null }])]);
+assert.equal((await db.query(`select count(*)::int n from motm_votes where wedstrijd_id = 'w3'`)).rows[0].n, 1, 'uitslag opnieuw: stem blijft');
+assert.equal((await r3()).sluit.getTime(), open3.sluit.getTime(), 'uitslag opnieuw: stemming loopt door');
+await user(B, `select clear_match_result('w3')`);
+await user(B, `select match_cancel('w3', true)`);
+assert.equal((await db.query(`select count(*)::int n from motm_rounds where wedstrijd_id = 'w3'`)).rows[0].n, 0, 'afgelast: oude stemming weg');
+await user(B, `select match_cancel('w3', false)`);
 
 // ── Rijschema: coach/trainer kiest rijders bij een uitwedstrijd, iedereen leest ──
 await fails(user(C, `select set_match_drivers('w8', $1)`, [[mA]]), /alleen voor spelercoach/);
