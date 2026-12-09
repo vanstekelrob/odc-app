@@ -20,7 +20,7 @@ await db.exec(`
 `);
 
 const dir = new URL('../supabase/migrations/', import.meta.url);
-const migrations = readdirSync(dir).filter((f) => f.endsWith('.sql') && !f.includes('fotos')).sort();
+const migrations = readdirSync(dir).filter((f) => f.endsWith('.sql') && !f.includes('fotos') && !f.includes('uitleg_videos')).sort();
 for (let i = 0; i < 2; i++) for (const f of migrations) await db.exec(readFileSync(new URL(f, dir), 'utf8')); // 2x: idempotent
 
 const uid = (n) => `00000000-0000-0000-0000-${String(n).padStart(12, '0')}`;

@@ -707,3 +707,7 @@ button.ks-krat:focus-visible { outline: 3px solid var(--red); outline-offset: 4p
 .ks-klok { font-size: 1.5rem; color: var(--red); margin-left: 4px; }
 .ks-weiger { color: var(--red); border-color: var(--red); }
 @media (prefers-reduced-motion: reduce) { .ks-krat, .ks-fles, .ks-fles-in { animation: none !important; } }
+
+/* ───────── Uitleg (instructievideo's) ───────── */
+.uitleg { display: grid; gap: 6px; }
+.uitleg-video { display: block; width: 100%; max-height: 70vh; margin-top: 6px; border-radius: 12px; background: #F1F4F8; aspect-ratio: 720 / 1566; }

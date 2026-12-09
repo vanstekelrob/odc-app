@@ -361,6 +361,7 @@ function render() {
   if (a === '') { html = portaal(c); tab = 'home'; }
   else if (a === 'meer') html = viewMenu(c);
   else if (a === 'profiel') html = viewProfile();
+  else if (a === 'uitleg') { html = viewUitleg(); after = loadUitleg; }
   else if (a === 'beheer' && state.me.is_admin && b === 'leden') html = viewAdminMembers();
   else if (a === 'beheer' && state.me.is_admin && b === 'teamcode') { html = viewTeamCode(); after = loadTeamCode; }
   else if (a === 'beheer' && state.me.is_admin && b === 'logboek') { html = viewLog(); after = loadLog; }
@@ -395,11 +396,39 @@ function viewMenu(c) {
       ${rowLink('#/beheer/seizoen', 'refresh', 'Nieuw seizoen')}
     </div>` : '';
   return meer(c, `
+    <h2 class="list-title">Uitleg</h2><div class="list">
+      ${rowLink('#/uitleg', 'play', STAF_ROLES.includes(state.me.role) ? "Instructievideo's" : 'Instructievideo')}
+    </div>
     <h2 class="list-title">Instellingen</h2><div class="list">
       ${rowLink('#/profiel', 'user', 'Profiel')}
       ${rowLink('#/meldingen', 'bell', 'Meldingen')}
       <button class="row" data-action="logout">${icon('logout')}<span class="grow">Uitloggen</span></button>
     </div>${admin}`);
+}
+
+// Instructievideo's (privé-bucket 'uitleg'): iedereen de spelervideo, spelercoach/coach/trainer ook de stafvideo.
+// De database bepaalt wie welke video krijgt; de app vraagt per video een tijdelijke link op.
+const STAF_ROLES = ['spelercoach', 'coach', 'trainer'];
+const UITLEG = [['spelers.mp4', 'Uitleg voor spelers', 'Zo werkt de app: aanwezigheid, wedstrijden, stats en de kantine.'],
+  ['staf.mp4', 'Uitleg voor de staf', 'Trainingen, opstelling, uitslagen, boetes, rijden en Don Carlo.']];
+function viewUitleg() {
+  const vids = UITLEG.filter(([f]) => f === 'spelers.mp4' || STAF_ROLES.includes(state.me.role));
+  return `${pageHead('Uitleg', 'Meer')}
+    ${vids.map(([f, titel, sub]) => `<div class="card uitleg"><h2 class="form-title">${esc(titel)}</h2><p class="muted small m0">${esc(sub)}</p>
+      <video class="uitleg-video" data-uitleg="${f}" controls playsinline preload="metadata"></video></div>`).join('')}`;
+}
+async function loadUitleg() {
+  const els = [...document.querySelectorAll('[data-uitleg]')];
+  if (!els.length) return;
+  const { data, error } = await sb.storage.from('uitleg').createSignedUrls(els.map((e) => e.dataset.uitleg), 3600);
+  if (error) { toast(errText(error), true); return; }
+  for (const e of els) {
+    const u = data.find((d) => d.path === e.dataset.uitleg)?.signedUrl;
+    if (!u || !e.isConnected) continue;
+    // #t=1: de telefoon toont het titelbeeld i.p.v. zwart; bij de eerste keer afspelen toch vanaf het begin
+    e.src = `${u}#t=1`;
+    e.addEventListener('play', () => { if (e.currentTime < 1.5) e.currentTime = 0; }, { once: true });
+  }
 }
 
 function viewProfile() {
