@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
-import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
+import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
@@ -34,7 +34,7 @@ const state = {
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
-  hero: false,              // DEV-ONLY: net aangetikt vak groeit uit tot de kop van de volgende pagina
+  navHint: null,            // DEV-ONLY: soort schermwissel van de laatste tik ({ dir, t })
   oauthError: null,         // foutmelding na terugkomst van Google
   lu: { mine: null, mineGasten: {}, team: {}, concepts: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
   luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'card:<wedstrijd>' (concept van de coach)
@@ -136,8 +136,10 @@ async function boot() {
   document.addEventListener('pointerout', FX.tiltEnd);
   document.addEventListener('click', (e) => {
     if (!e.target.closest('.fab-main, .fab-i')) closeFab();
-    state.hero = FX.markHero(e);
-    if (state.hero) setTimeout(() => { state.hero = false; }, 600);
+    // Tab, subtab of terugknop: dat bepaalt hoe de volgende pagina binnenkomt (zie navDir)
+    const a = e.target.closest?.('a[href^="#"]');
+    const dir = !a ? null : a.closest('.nav, .subnav, .tabs') ? 'swap' : a.classList.contains('back') ? 'back' : null;
+    state.navHint = dir ? { dir, t: Date.now() } : null;
   }, true);
   FX.sheetSwipe(sheet);
   await start();
@@ -194,7 +196,7 @@ async function loadCore() {
     sb.from('stat_corrections').select('member_id,goals,assists,geel,rood').then(must),
     sb.from('notification_reads').select('note_id').then(must),
     sb.from('fine_types').select('id,naam,bedrag,kaart').order('volgorde').then(must),
-    sb.from('fines').select('id,member_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
+    sb.from('fines').select('id,member_id,type_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
     sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur').order('nr').then(must),
     sb.from('polls').select('id,vraag,opties,sluit_datum,sluit_tijd,anoniem,door,created_at').order('created_at', { ascending: false }).then(must),
     sb.from('poll_votes').select('poll_id,member_id,optie').then(must),
@@ -409,35 +411,39 @@ function render() {
     ({ html } = page); tab = page.nav;
   }
   const key = r.join('/');
-  const changed = key !== state.lastRoute;
-  const dir = changed ? (state.hero ? 'hero' : navDir(state.lastRoute, key)) : null; // DEV-ONLY: richting van de schermwissel
+  const changed = key !== state.lastRoute, first = state.lastRoute == null;
+  const dir = changed && !first ? navDir(state.lastRoute, key) : null; // DEV-ONLY: soort schermwissel
   const paint = () => {
+    // DEV-ONLY: een schuifbare tabbalk die blijft staan, behoudt zijn positie (anders schuift hij onder de overgang door)
+    const was = new Map([...document.querySelectorAll('.subnav, .tabs')].map((b) => [b.getAttribute('aria-label'), b.scrollLeft]));
     app.innerHTML = shell(html, tab, c);
-    app.classList.toggle('fx-in', changed); // gestaffeld inkomen alleen bij een nieuwe pagina, niet bij elke tik
-    if (dir === 'hero') FX.heroTarget();
+    app.classList.toggle('fx-in', first && changed); // gestaffeld inkomen alleen bij het openen van de app
+    // DEV-ONLY: subnavigatie per sectie een eigen naam voor de schermwissel (zelfde sectie: blijft staan, andere sectie: wisselt)
+    const sn = app.querySelector('main > .subnav');
+    if (sn) sn.style.viewTransitionName = `vt-sn-${(sn.getAttribute('aria-label') ?? '').toLowerCase().replace(/[^a-z]/g, '')}`;
     if (changed) window.scrollTo(0, 0);
-    // Actief tabblad in een schuifbare balk in beeld brengen (zonder de pagina te verschuiven).
+    // Actief tabblad in een schuifbare balk alleen bijschuiven als het niet helemaal in beeld is (zonder de pagina te verschuiven).
     for (const cur of document.querySelectorAll('.subnav [aria-current], .tabs [aria-current]')) {
-      const bar = cur.parentElement;
-      const x = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft;
-      bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
+      const bar = cur.parentElement, keep = was.get(bar.getAttribute('aria-label'));
+      if (keep !== undefined) bar.scrollLeft = keep;
+      const x = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left;
+      if (x < 8 || x + cur.offsetWidth > bar.clientWidth - 8) bar.scrollLeft += x - (bar.clientWidth - cur.offsetWidth) / 2;
     }
     FX.afterRender(key, changed);
     after?.();
   };
-  state.lastRoute = key; state.hero = false;
-  if (dir && FX.canVT() && app.firstElementChild) FX.navigate(dir, paint); else paint();
+  state.lastRoute = key;
+  if (dir && FX.canVT()) FX.navigate(dir, paint); else paint();
 }
 
-// DEV-ONLY: vooruit (dieper of naar rechts in de onderbalk) schuift van rechts, terug van links; eerste scherm na laden/inloggen is een zachte overgang
+// DEV-ONLY: tab of subtab = wisselen op hetzelfde niveau (vervagen); dieper = van rechts, terug = van links.
+// Zonder tik (terugknop van de telefoon) beslist de diepte van de route.
 function navDir(prev, key) {
-  if (prev == null) return 'fade';
-  const parts = (k) => k.split('/').filter(Boolean);
-  const dp = parts(prev).length, dk = parts(key).length;
-  if (dk !== dp) return dk > dp ? 'fwd' : 'back';
-  const tabs = NAV.map((n) => n[1].slice(2));
-  const ia = tabs.indexOf(parts(prev)[0] ?? ''), ib = tabs.indexOf(parts(key)[0] ?? '');
-  return ia >= 0 && ib >= 0 && ib < ia ? 'back' : 'fwd';
+  const hint = state.navHint && Date.now() - state.navHint.t < 1000 ? state.navHint.dir : null;
+  state.navHint = null;
+  if (hint) return hint;
+  const dp = prev.split('/').filter(Boolean).length, dk = key.split('/').filter(Boolean).length;
+  return dk === dp ? 'swap' : dk > dp ? 'fwd' : 'back';
 }
 
 // ───────── Pagina's ─────────
@@ -895,6 +901,30 @@ const ACTIONS = {
   'act-new': () => openActivitySheet(null),
   // ── Boetepot (spelercoach en coach) ──
   'fine-new': (el) => openFineSheet(el.dataset.key ?? ''),
+  // DEV-ONLY: dezelfde boete nog een keer (Rob 2026-12-13). Eerste tik zet de knop klaar (rood, met bedrag), de tweede deelt uit,
+  // zodat een per ongeluk aangetikte + geen echte boete wordt.
+  'fine-again': async (el) => {
+    clearTimeout(fineArm);
+    if (!el.classList.contains('arm')) {
+      document.querySelectorAll('.fine-again.arm').forEach((b) => b.classList.remove('arm'));
+      el.classList.add('arm');
+      fineArm = setTimeout(() => el.classList.remove('arm'), 3500);
+      return;
+    }
+    el.classList.remove('arm');
+    const { key, type } = el.dataset, t = state.demo.boetelijst.find((x) => x.id === type), m = state.members.find((x) => x.username === key);
+    const ok = await busy(el, async () => { must(await sb.rpc('fine_add', { p_member: idOfKey(key), p_type: type })); return true; });
+    if (ok) { await busy(null, refresh); toast(`Nog een keer ${t?.naam ?? 'dezelfde boete'} voor ${m?.first_name ?? key}`); }
+  },
+  // DEV-ONLY: eigen keuzelijst voor een homevak
+  'w-pick': (el) => openWidgetPicker(el),
+  'w-choose': (el) => {
+    wpop.hidePopover();
+    const slot = Number(el.dataset.slot), home = resolveHome(ctx(), state.home);
+    if (home[slot] === el.dataset.k) return;
+    home[slot] = el.dataset.k;
+    return saveHome(home, slot, `${WIDGETS[el.dataset.k].title} staat op je homepage`);
+  },
   // ── Toepen ──
   'toep-add': (el) => toepAddName(el.dataset.naam),
   'toep-del': (el) => { state.toep.setup.namen.splice(Number(el.dataset.i), 1); toepCommit(); },
@@ -1198,7 +1228,7 @@ function applyDrivers(rows) {
 function applyFines(types, fines) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.boetelijst = types.map((t) => ({ id: t.id, naam: t.naam, bedrag: Number(t.bedrag), kaart: t.kaart ?? null }));
-  state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag), wedstrijd: f.wedstrijd_id }))
+  state.demo.boetes = fines.map((f) => ({ id: f.id, datum: f.datum, speler: key.get(f.member_id), door: key.get(f.door), naam: f.naam, bedrag: Number(f.bedrag), wedstrijd: f.wedstrijd_id, type: f.type_id ?? null }))
     .filter((f) => f.speler);
 }
 
@@ -1536,10 +1566,57 @@ function applyAttendance(rows) {
   }
 }
 
-async function saveHome(btn, home, msg) {
-  const ok = await busy(btn, async () => { must(await sb.rpc('set_my_home', { p_home: home })); return true; });
-  if (!ok) return;
-  state.home = home; render(); toast(msg);
+// DEV-ONLY: meteen tonen (het vak verschijnt zacht), terugdraaien als opslaan mislukt.
+async function saveHome(home, slot, msg) {
+  const before = state.home;
+  state.home = home; render();
+  FX.appear(document.querySelectorAll('.portal > .w')[slot]);
+  const ok = await busy(null, async () => { must(await sb.rpc('set_my_home', { p_home: home })); return true; });
+  if (ok) return toast(msg);
+  state.home = before; render();
+}
+
+// DEV-ONLY: keuzelijst van een homevak. Eén popover in de bovenste laag, buiten #app, zodat een render hem niet weggooit;
+// tik ernaast, Esc of scrollen sluit hem. Pijltjestoetsen lopen door de opties.
+let wpop, fineArm;
+function openWidgetPicker(btn) {
+  if (!wpop) {
+    wpop = document.createElement('div');
+    wpop.className = 'wpop'; wpop.id = 'wpop'; wpop.popover = 'auto'; wpop.setAttribute('role', 'listbox');
+    document.body.append(wpop);
+    wpop.addEventListener('toggle', (e) => {
+      if (e.newState !== 'closed') return;
+      wpop.closedAt = Date.now(); wpop.trigger?.setAttribute('aria-expanded', 'false');
+      if (wpop.contains(document.activeElement) || document.activeElement === document.body) wpop.trigger?.isConnected && wpop.trigger.focus({ preventScroll: true });
+    });
+    wpop.addEventListener('keydown', (e) => {
+      const o = [...wpop.querySelectorAll('.wpop-o')], i = o.indexOf(document.activeElement);
+      const to = { ArrowDown: i + 1, ArrowUp: i - 1, Home: 0, End: o.length - 1 }[e.key];
+      if (to === undefined) return;
+      e.preventDefault(); o[(to + o.length) % o.length].focus();
+    });
+    addEventListener('scroll', () => wpop.matches(':popover-open') && wpop.hidePopover(), { passive: true });
+    addEventListener('resize', () => wpop.matches(':popover-open') && wpop.hidePopover());
+  }
+  // Tik op hetzelfde pijltje terwijl hij open was: het tikken ernaast sloot hem al, niet opnieuw openen
+  if (wpop.trigger === btn && Date.now() - (wpop.closedAt ?? 0) < 400) return;
+  if (wpop.matches(':popover-open')) wpop.hidePopover();
+  wpop.innerHTML = widgetChoices(ctx(), Number(btn.dataset.slot));
+  wpop.trigger = btn; btn.setAttribute('aria-expanded', 'true');
+  wpop.showPopover();
+  // Plaats: onder het pijltje, of erboven als daar meer ruimte is; uitgelijnd met de kant van het vak
+  const w = btn.closest('.w').getBoundingClientRect(), b = btn.getBoundingClientRect(), gap = 6, edge = 12;
+  const below = innerHeight - b.bottom - gap - edge, above = b.top - gap - (document.querySelector('.top')?.getBoundingClientRect().bottom ?? 0);
+  const down = below >= 320 || below >= above;
+  const width = Math.min(300, innerWidth - 2 * edge);
+  const left = Math.max(edge, Math.min(w.left + w.width / 2 < innerWidth / 2 ? w.left : w.right - width, innerWidth - edge - width));
+  Object.assign(wpop.style, { left: `${left}px`, width: `${width}px`, maxHeight: `${Math.max(200, down ? below : above)}px`,
+    top: down ? `${b.bottom + gap}px` : 'auto', bottom: down ? 'auto' : `${innerHeight - b.top + gap}px`,
+    transformOrigin: `${b.left + b.width / 2 - left}px ${down ? 'top' : 'bottom'}` });
+  const sel = wpop.querySelector('[aria-selected="true"]');
+  if (sel) wpop.scrollTop = sel.offsetTop - (wpop.clientHeight - sel.offsetHeight) / 2; // gekozen optie in het midden, zonder de pagina te verschuiven
+  sel?.focus({ preventScroll: true });
+  FX.grow(wpop, down);
 }
 
 // Gelezen meldingen per account in de database (alleen de id's). Meteen bijwerken op het scherm, opslaan op de achtergrond.
@@ -1728,11 +1805,6 @@ async function onChange(e) {
       render();
       if (f) document.querySelector(`[data-change="lu-gast"][data-key="${CSS.escape(f)}"]`)?.focus();
     });
-  }
-  if (el.dataset.change === 'widget-set') {
-    const home = resolveHome(ctx(), state.home);
-    home[Number(el.dataset.slot)] = el.value;
-    return saveHome(el, home, 'Opgeslagen');
   }
   if (el.dataset.change === 'repeat') { sheet.querySelector('[data-repeat]').hidden = !el.checked; return; }
   if (el.dataset.change === 'darts-speler') { state.darts.setup.spelers[Number(el.dataset.i)] = el.value; return dartsCommit(); }

@@ -45,6 +45,14 @@ export function popIcon(svg) {
   anim(svg, [{ opacity: 0, transform: 'scale(.25)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 250, fill: 'none' });
 }
 
+// ───────── a16: menu groeit uit zijn knop; vak verschijnt zacht na een keuze ─────────
+export function grow(el, down = true) {
+  anim(el, [{ opacity: 0, transform: `translateY(${down ? -6 : 6}px) scale(.96)` }, { opacity: 1, transform: 'none' }], { duration: 200, fill: 'none' });
+}
+export function appear(el) {
+  anim(el, [{ opacity: 0, transform: 'scale(.97)', filter: 'blur(4px)' }, { opacity: 1, transform: 'none', filter: 'blur(0)' }], { duration: 260, fill: 'none' });
+}
+
 // ───────── a18: deeltjes bij een keuze/like ─────────
 export function burst(target, n = 10) {
   if (!target || reduced()) return;
@@ -154,22 +162,16 @@ export function sheetSwipe(sheet) {
   sheet.addEventListener('pointerup', end); sheet.addEventListener('pointercancel', end);
 }
 
-// ───────── c20/b4/a12: schermwissel via View Transitions, met richting ─────────
+// ───────── c20/b4: schermwissel via View Transitions ─────────
+// Kopbalk, onderbalk, sectiekop en subnavigatie staan vast (eigen naam, rustige crossfade); alleen de inhoud beweegt.
+// Oud verdwijnt eerst en nieuw komt daarna, zodat er nooit twee pagina's half door elkaar staan.
+// dir: 'swap' (zelfde niveau: tab of subtab), 'fwd' (dieper), 'back' (terug).
 export const canVT = () => !reduced() && typeof document.startViewTransition === 'function';
 export function navigate(dir, paint) {
   const root = document.documentElement;
   root.dataset.nav = dir;
-  const vt = document.startViewTransition(paint);
-  vt.finished.finally(() => { delete root.dataset.nav; document.querySelectorAll('.vt-hero').forEach((h) => { h.classList.remove('vt-hero'); }); });
+  document.startViewTransition(paint).finished.finally(() => { delete root.dataset.nav; });
 }
-// Aangetikt vak/paneel groeit uit tot de kop van de pagina (shared element)
-export function markHero(e) {
-  const src = e.target.closest?.('a.w-link, a.panel, a.secrow');
-  document.querySelectorAll('.vt-hero').forEach((h) => h.classList.remove('vt-hero'));
-  if (src) src.classList.add('vt-hero');
-  return !!src;
-}
-export const heroTarget = () => { const h = document.querySelector('main > .sec, main > header.sec'); h?.classList.add('vt-hero'); };
 
 // ───────── a12/a14: skeleton tijdens het laden ─────────
 export const skeleton = () => `<div class="skel-page" aria-busy="true" aria-label="Laden">
@@ -186,7 +188,7 @@ export function afterRender(routeKey, changedRoute) {
     const k = `${routeKey}#${i}`, t = el.textContent.trim();
     next.set(k, t);
     const was = prevNums.get(k);
-    if (!changedRoute && was !== undefined && was !== t) popDigits(el);
+    if (!changedRoute && was !== undefined && was !== t && /^[\d\s€.,:%+\-–]+$/.test(t)) popDigits(el); // alleen echte getallen, geen namen
   });
   prevNums = next;
   while (later.length) later.shift()();

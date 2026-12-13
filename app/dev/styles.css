@@ -749,8 +749,6 @@ a[href], button:not(:disabled), summary, select, [data-action], label.btn { curs
 .btn.sm, .tabs a { min-height: var(--tap); }
 .chips button { position: relative; }
 .chips button::before { content: ""; position: absolute; inset: -4px 0; }
-.w-menu select { left: -6px; width: calc(100% + 6px); height: calc(100% + 14px); }
-.w-klein .w-menu select { left: -14px; width: calc(100% + 14px); height: calc(100% + 20px); }
 
 /* Horizontale rijen landen op een item (e10) en rekken niet door naar de pagina (b10) */
 .chips, .tabs, .subnav { scroll-snap-type: x proximity; overscroll-behavior-x: contain; scroll-padding-inline: 8px; }
@@ -849,6 +847,46 @@ details[open]::details-content { height: auto; }
 .fab.open .d3, .fab.open .i3 { translate: 0 -176px; }
 .fab.open .fab-main svg { rotate: 45deg; }
 
+/* Eigen keuzelijst voor een homevak (Rob 2026-12-13): stijl van de app, gekozen onderwerp rood */
+.w-menu { border: 0; background: none; padding: 0; font: inherit; }
+.w-menu::before { content: ""; position: absolute; inset: -4px -2px -12px -10px; }   /* tikgebied ±44px (c8) */
+.w-klein .w-menu::before { inset: -2px -2px -18px -14px; }
+.w-menu svg { transition: rotate .2s var(--ease); }
+.w-menu[aria-expanded="true"] svg { rotate: 180deg; }
+.w-menu:focus-within { outline: none; }
+.w-menu:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 8px; }
+.wpop { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(24, 40, 59, .18), 0 2px 6px rgba(24, 40, 59, .08); }
+.wpop-h { padding: 8px 10px 2px; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.wpop-g { padding: 10px 10px 4px; font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--blue); }
+.wpop-o { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 7px 10px 7px 12px;
+  border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; }
+.wpop-o .grow { display: grid; min-width: 0; }
+.wpop-o b { font-weight: 600; }
+.wpop-o .small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpop-o svg { flex: none; width: 18px; height: 18px; }
+.wpop-o[aria-selected="true"] { background: var(--red-soft); color: var(--red); }
+.wpop-o[aria-selected="true"]::before { content: ""; position: absolute; left: 3px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--red); }
+.wpop-o[aria-selected="true"] .small { color: color-mix(in oklch, var(--red) 65%, var(--muted)); }
+.wpop-o:active { background: var(--blue-soft); }
+.wpop-o:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+@media (hover: hover) { .wpop-o:not([aria-selected="true"]):hover { background: #F8FAFC; } }
+
+/* Dezelfde boete nog een keer: eerste tik maakt de knop rood met het bedrag, tweede tik deelt uit */
+.fine-again { position: relative; }
+.fine-again .lbl { position: absolute; right: calc(100% + 6px); top: 50%; translate: 0 -50%; padding: 8px 12px; border-radius: 10px;
+  background: var(--red); color: #fff; font-weight: 700; white-space: nowrap; box-shadow: 0 4px 12px rgba(224, 4, 16, .25);
+  opacity: 0; scale: .9; transform-origin: right center; pointer-events: none; }
+.fine-again.arm { background: var(--red); border-color: var(--red); color: #fff; }
+.fine-again.arm .lbl { opacity: 1; scale: 1; pointer-events: auto; }   /* label hoort bij de knop: ook daarop tikken bevestigt */
+.row:has(.fine-again) .name { white-space: normal; overflow: visible; }
+@media (prefers-reduced-motion: no-preference) { .fine-again .lbl { transition: opacity .15s, scale .25s var(--spring); } }
+
+/* Plusknop van de staf mag het laatste vak niet afdekken: ruimte om eronder vandaan te scrollen */
+#app:has(.fab) .portal { margin-bottom: 76px; }
+#app:has(.fab) ~ #toast { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }  /* melding boven de plusknop */
+
 /* Slepen: opgepakt spelertje wordt groter met schaduw (f18) */
 .drag-ghost { scale: 1.3; box-shadow: 0 8px 18px rgba(0, 0, 0, .35); will-change: transform; }
 
@@ -892,26 +930,31 @@ details[open]::details-content { height: auto; }
   .top .dc-btn::before { content: ""; position: absolute; top: -3px; left: 50%; translate: -50% 0; width: 50px; height: 50px; border-radius: 50%; z-index: -1;
     background: conic-gradient(from var(--fx-a), #6CF, #9F9, #F9C, #C9F, #6CF); filter: blur(7px); opacity: .75; animation: fx-spin 3s linear infinite; }
   .top .dc-btn { isolation: isolate; }
-  /* Schermwissel met richting (b4, c18, c20) */
+  /* Schermwissel (b4, c20): kop- en onderbalk, sectiekop en subnavigatie blijven staan en vervagen hooguit van tekst;
+     de inhoud gaat eerst weg en komt daarna binnen, zodat twee pagina's nooit half door elkaar staan. */
   .top { view-transition-name: vt-top; }
   .nav { view-transition-name: vt-nav; }
-  .subnav [aria-current="page"] { view-transition-name: vt-subtab; }
-  .tabs [aria-current="page"] { view-transition-name: vt-tab; }
-  .vt-hero { view-transition-name: vt-hero; }
-  ::view-transition-group(*) { animation-duration: 300ms; animation-timing-function: var(--ease-io); }
-  ::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; animation-duration: 300ms; animation-timing-function: var(--ease-out); }
-  @keyframes fx-out-l { to { translate: -25% 0; opacity: .4; } }
-  @keyframes fx-in-r { from { translate: 100% 0; } }
-  @keyframes fx-out-r { to { translate: 100% 0; } }
-  @keyframes fx-in-l { from { translate: -25% 0; opacity: .4; } }
-  @keyframes fx-blur-out { to { opacity: 0; filter: blur(6px); } }
-  @keyframes fx-blur-in { from { opacity: 0; filter: blur(6px); } }
+  main > header.sec { view-transition-name: vt-sec; }
+  main > header.sec .sec-row > .grow { view-transition-name: vt-title; }
+  /* subnavigatie krijgt in app.js een naam per sectie: zelfde sectie = alleen het streepje verschuift */
+  ::view-transition-group(*) { animation-duration: 200ms; animation-timing-function: var(--ease-io); }
+  ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 160ms; }
+  ::view-transition-old(vt-sec) { animation: none; opacity: 0; }     /* blauwe balk staat meteen goed */
+  ::view-transition-new(vt-sec) { animation: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; }
+  /* weg- en binnenkomen zonder overlap: eerst weg (100ms), dan pas binnen */
+  ::view-transition-old(root), ::view-transition-old(vt-title), ::view-transition-old(*):only-child { animation: fx-out 100ms ease-in both; }
+  ::view-transition-new(root), ::view-transition-new(vt-title), ::view-transition-new(*):only-child { animation: fx-in-up 200ms var(--ease-out) 90ms both; }
   html[data-nav="fwd"]::view-transition-old(root) { animation-name: fx-out-l; }
   html[data-nav="fwd"]::view-transition-new(root) { animation-name: fx-in-r; }
-  html[data-nav="back"]::view-transition-old(root) { animation-name: fx-out-r; z-index: 2; }
+  html[data-nav="back"]::view-transition-old(root) { animation-name: fx-out-r; }
   html[data-nav="back"]::view-transition-new(root) { animation-name: fx-in-l; }
-  html[data-nav="fade"]::view-transition-old(root), html[data-nav="hero"]::view-transition-old(root) { animation-name: fx-blur-out; animation-duration: 200ms; }
-  html[data-nav="fade"]::view-transition-new(root), html[data-nav="hero"]::view-transition-new(root) { animation-name: fx-blur-in; }
+  @keyframes fx-out { to { opacity: 0; } }
+  @keyframes fx-in-up { from { opacity: 0; translate: 0 8px; } }
+  @keyframes fx-out-l { to { opacity: 0; translate: -24px 0; } }
+  @keyframes fx-in-r { from { opacity: 0; translate: 24px 0; } }
+  @keyframes fx-out-r { to { opacity: 0; translate: 24px 0; } }
+  @keyframes fx-in-l { from { opacity: 0; translate: -24px 0; } }
 }
 @media (prefers-reduced-motion: reduce) { .shimmer, .skel { animation: none; } .shimmer { background: none; color: var(--muted); } }
 @media (prefers-reduced-motion: no-preference) {

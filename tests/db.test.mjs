@@ -147,7 +147,8 @@ await user(B, `select set_my_home($1)`, [home]);
 assert.deepEqual((await user(B, `select home from member_prefs`))[0].home, home, 'eigen indeling bewaard');
 assert.equal((await user(A, `select * from member_prefs`)).length, 0, 'indeling van een ander niet zichtbaar');
 await fails(user(B, `select set_my_home($1)`, [home.slice(0, 6)]), /ongeldige indeling/);
-await fails(user(B, `select set_my_home($1)`, [[...home.slice(0, 6), 'competitie']]), /ongeldige indeling/, 'geen dubbel onderwerp');
+await user(B, `select set_my_home($1)`, [[...home.slice(0, 6), 'competitie']]); // dubbel onderwerp mag (2026-12-13)
+assert.equal((await user(B, `select home from member_prefs`))[0].home[6], 'competitie', 'dubbel onderwerp bewaard');
 await fails(user(B, `select set_my_home($1)`, [[...home.slice(0, 6), 'X; drop']]), /ongeldige indeling/);
 await fails(user(B, `insert into member_prefs (member_id, home) values ($1, $2)`, [mA, home]), /permission denied/);
 await fails(as('anon', null, `select set_my_home($1)`, [home]), /permission denied/);
