@@ -1063,6 +1063,14 @@ export const WIDGETS = {
       if (!p) return mini('Toepen', 'Start', 'nieuw potje');
       if (p.klaar) return mini('Toepen', 'Klaar', p.winnaar ? `${esc(p.winnaar)} wint` : 'potje klaar');
       return mini('Toepen', `<span class="num">${T.actief(p).length}</span>`, 'spelers nog in'); } },
+  // Darts in een klein vak (Rob 2026-12-13): wie aan de beurt is en hoeveel die nog moet, of meteen een nieuw potje.
+  darts: { title: 'Darts', hub: 'kantine', href: 'darts', sizes: ['klein'], desc: 'Meteen naar de dartcounter: wie gooit en hoeveel nog, of een nieuw potje',
+    render: (c) => { const p = c.darts.potje;
+      if (!p) return mini('Darts', 'Start', 'nieuw potje');
+      const st = DT.stand(p);
+      if (st.winnaar != null) return mini('Darts', 'Klaar', `${esc(st.spelers[st.winnaar].naam)} wint`);
+      const s = st.spelers[st.aan];
+      return mini('Darts', `<span class="num">${s.rest}</span>`, `${esc(s.naam)} gooit`); } },
   polls: { title: 'Polls', hub: 'polls', sizes: ['hoog', 'klein'], desc: 'Open polls en of jij al stemde',
     render: (c, size) => { const op = openPolls(c);
       if (size === 'klein') return mini('Polls', op.length, op.length === 1 ? 'open poll' : 'open polls');
