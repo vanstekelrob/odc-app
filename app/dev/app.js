@@ -11,6 +11,7 @@ import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
 import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
+import * as FX from './fx.js'; // DEV-ONLY: bewegings- en gevoelseffecten
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
@@ -33,6 +34,7 @@ const state = {
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
+  hero: false,              // DEV-ONLY: net aangetikt vak groeit uit tot de kop van de volgende pagina
   oauthError: null,         // foutmelding na terugkomst van Google
   lu: { mine: null, mineGasten: {}, team: {}, concepts: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
   luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'card:<wedstrijd>' (concept van de coach)
@@ -56,12 +58,7 @@ const NAV = [
 ];
 
 // ───────── Hulpjes ─────────
-let toastTimer;
-function toast(msg, isError = false) {
-  const t = document.getElementById('toast');
-  t.textContent = msg; t.className = isError ? 'error' : ''; t.hidden = false;
-  clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, isError ? 5000 : 2500);
-}
+function toast(msg, isError = false) { FX.toast(document.getElementById('toast'), msg, isError); } // DEV-ONLY: zachte in/uit, pauze bij hover
 // Databasefouten zijn al Nederlands (raise exception …); netwerkfouten vertalen we.
 function errText(e) {
   const m = e?.message ?? String(e);
@@ -70,10 +67,12 @@ function errText(e) {
   return m.charAt(0).toUpperCase() + m.slice(1);
 }
 // Voer een actie uit met de knop uitgeschakeld en een nette foutmelding.
-async function busy(btn, fn) {
+async function busy(btn, fn, label = 'Bezig…') {
+  const plain = btn && !btn.children.length ? btn.textContent : null; // DEV-ONLY: knoptekst wisselt zacht naar 'Bezig…' (alleen knoppen zonder icoon)
   if (btn) btn.disabled = true;
+  if (plain) FX.swapText(btn, label);
   try { return await fn(); } catch (e) { console.error(e); toast(errText(e), true); return undefined; }
-  finally { if (btn?.isConnected) btn.disabled = false; }
+  finally { if (btn?.isConnected) { btn.disabled = false; if (plain) FX.swapText(btn, plain); } }
 }
 const must = ({ data, error }) => { if (error) throw error; return data; };
 const fmtDate = (iso) => new Date(iso).toLocaleString('nl-NL', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
@@ -131,6 +130,16 @@ async function boot() {
   document.addEventListener('pointerup', onPointerUp);
   document.addEventListener('pointercancel', onPointerCancel);
   document.addEventListener('input', onInput);
+  // DEV-ONLY: effecten
+  document.addEventListener('focusout', onBlur);
+  document.addEventListener('pointermove', FX.tilt);
+  document.addEventListener('pointerout', FX.tiltEnd);
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.fab-main, .fab-i')) closeFab();
+    state.hero = FX.markHero(e);
+    if (state.hero) setTimeout(() => { state.hero = false; }, 600);
+  }, true);
+  FX.sheetSwipe(sheet);
   await start();
 }
 
@@ -151,6 +160,7 @@ const backHere = () => location.origin + location.pathname;
 
 async function start() {
   if (!state.session) { state.me = null; return renderAuth(); }
+  if (!state.me) app.innerHTML = FX.skeleton(); // DEV-ONLY: skeleton tijdens laden
   try { await loadCore(); } catch (e) {
     console.error(e);
     app.innerHTML = authFrame(`<p class="notice">${esc(errText(e))}</p><button class="btn primary block" data-action="retry">Opnieuw proberen</button>`);
@@ -236,33 +246,41 @@ function renderAuth() {
   const oauthError = state.oauthError; state.oauthError = null;
   if (state.authView === 'signup') {
     app.innerHTML = authFrame(`
-      <form data-form="signup" novalidate>
-        <h2 class="form-title">Account maken</h2>
+      <form data-form="signup" data-step="1" novalidate>
+        <h2 class="form-title">Account maken <span class="muted small" data-stephint>Stap 1 van 2</span></h2>
+        <div class="steps">
+        <div class="step step1">
         <label>Gebruikersnaam <span class="hint">3 tot 20 tekens: kleine letters, cijfers, punt, - of _</span>
-          <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="20"></label>
+          <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required maxlength="20" enterkeyhint="next"></label>
         <label>Wachtwoord <span class="hint">Minimaal ${MIN_PASSWORD} tekens</span>
-          <input type="password" name="password" autocomplete="new-password" required></label>
-        <label>Wachtwoord nog een keer <input type="password" name="password2" autocomplete="new-password" required></label>
+          <input type="password" name="password" autocomplete="new-password" required enterkeyhint="next"></label>
+        <label>Wachtwoord nog een keer <input type="password" name="password2" autocomplete="new-password" required enterkeyhint="next"></label>
         <label>Teamcode <span class="hint">Krijg je van de admin via WhatsApp</span>
-          <input type="text" name="code" autocapitalize="characters" autocomplete="off" spellcheck="false" required maxlength="20"></label>
-        <label>Voornaam <input type="text" name="first_name" autocomplete="given-name" required maxlength="40"></label>
-        <div class="field-row">
-          <label>Tussenvoegsel <input type="text" name="infix" autocomplete="off" maxlength="20" placeholder="van, de, …"></label>
-          <label>Achternaam <input type="text" name="last_name" autocomplete="family-name" required maxlength="60"></label>
+          <input type="text" name="code" autocapitalize="characters" autocomplete="off" spellcheck="false" required maxlength="20" enterkeyhint="go"></label>
         </div>
-        <label>Bijnaam <span class="hint">Optioneel</span><input type="text" name="nickname" autocomplete="off" maxlength="30"></label>
+        <div class="step step2" inert>
+        <label>Voornaam <input type="text" name="first_name" autocomplete="given-name" required maxlength="40" enterkeyhint="next"></label>
+        <div class="field-row">
+          <label>Tussenvoegsel <input type="text" name="infix" autocomplete="off" maxlength="20" placeholder="van, de, …" enterkeyhint="next"></label>
+          <label>Achternaam <input type="text" name="last_name" autocomplete="family-name" required maxlength="60" enterkeyhint="next"></label>
+        </div>
+        <label>Bijnaam <span class="hint">Optioneel</span><input type="text" name="nickname" autocomplete="off" maxlength="30" enterkeyhint="done"></label>
         <label>Profielfoto <span class="hint">Optioneel, kan ook later</span><input type="file" name="photo" accept="image/*"></label>
+        </div>
+        </div>
         <p class="error" data-error hidden></p>
         <div class="actions">
-          <button class="btn primary block" type="submit">Account maken</button>
+          <button class="btn primary block" type="button" data-action="signup-next" data-s1>Volgende</button>
+          <button class="btn primary block" type="submit" data-s2>Account maken</button>
+          <button class="btn ghost block" type="button" data-action="signup-back" data-s2>Terug</button>
           <button class="btn link" type="button" data-action="auth-view" data-view="login">Ik heb al een account</button>
         </div>
       </form>`);
   } else {
     app.innerHTML = authFrame(`
       <form data-form="login" novalidate>
-        <label>Gebruikersnaam <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></label>
-        <label>Wachtwoord <input type="password" name="password" autocomplete="current-password" required></label>
+        <label>Gebruikersnaam <input type="text" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required enterkeyhint="next"></label>
+        <label>Wachtwoord <input type="password" name="password" autocomplete="current-password" required enterkeyhint="go"></label>
         <p class="error" data-error ${oauthError ? '' : 'hidden'}>${esc(oauthError)}</p>
         <div class="actions">
           <button class="btn primary block" type="submit">Inloggen</button>
@@ -300,6 +318,12 @@ const passwordFields = () => `
 function formError(form, msg) {
   const p = form.querySelector('[data-error]');
   p.textContent = msg ?? ''; p.hidden = !msg;
+  if (msg) { // DEV-ONLY: veld schudt en kleurt rood bij een fout
+    const login = form.dataset.form === 'login';
+    const fields = login ? form.querySelectorAll('[name=username],[name=password]') : [];
+    fields.forEach((f) => f.classList.add('invalid'));
+    FX.shake(login ? form.querySelector('[name=password]') : p);
+  }
 }
 
 async function changePassword(form) {
@@ -325,7 +349,7 @@ function shell(content, tab, c) {
   const unread = notifications(c).filter((n) => !n.read).length;
   return `
     <header class="top">
-      <a class="brand" href="#/"><img src="icons/wapen.png" alt="" width="34"><b>${esc(state.team?.name ?? 'ODC O23-3')}</b><span class="devtag">DEV</span></a>
+      <a class="brand" href="#/"><img src="icons/wapen.png" alt="" width="34" height="31"><b>${esc(state.team?.name ?? 'ODC O23-3')}</b><span class="devtag">DEV</span></a>
       <a class="dc-btn" href="#/doncarlo"${tab === 'doncarlo' ? ' aria-current="page"' : ''}><img src="icons/doncarlo.png" alt="" width="44" height="44"><span>Vraag aan<br>Don Carlo</span></a>
       <a class="bell" href="#/meldingen" aria-label="Meldingen${unread ? `, ${unread} nieuw` : ''}">${icon('bell')}${unread ? `<span class="count num">${unread}</span>` : ''}</a>
       <a class="me" href="#/profiel" aria-label="Mijn profiel">${avatar(state.me, 'sm')}</a>
@@ -333,8 +357,18 @@ function shell(content, tab, c) {
     <main id="main">${content}</main>
     <nav class="nav" aria-label="Hoofdmenu">
       ${NAV.map(([key, href, label, ic]) => `<a href="${href}"${key === tab ? ' aria-current="page"' : ''}>${icon(ic)}<span>${label}</span></a>`).join('')}
-    </nav>`;
+    </nav>
+    ${c.canEdit && tab === 'home' ? quickAdd() : ''}
+    <datalist id="spelers">${[...new Set(c.members.map((m) => m.first_name))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
+// DEV-ONLY: snel toevoegen voor de staf: plus die vloeibaar openbarst (SVG-filter 'goo' staat in index.html); de iconen liggen op een eigen laag zonder filter
+const quickAdd = () => `<div class="fab" data-fab>
+    <div class="fab-goo" aria-hidden="true"><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span><span class="dot dm"></span></div>
+    <button class="fab-i i1" data-action="fine-new" tabindex="-1">${icon('euro')}<span class="fab-l">Boete uitdelen</span></button>
+    <button class="fab-i i2" data-action="act-new" tabindex="-1">${icon('calendar')}<span class="fab-l">Activiteit</span></button>
+    <button class="fab-i i3" data-action="match-new" tabindex="-1">${icon('ball')}<span class="fab-l">Wedstrijd</span></button>
+    <button class="fab-main" data-action="fab-toggle" aria-expanded="false" aria-label="Snel toevoegen">${icon('plus')}</button>
+  </div>`;
 const pageHead = (title, kicker = 'Instellingen', back = '#/meer') =>
   `<header class="sec solo"><div class="sec-row"><a class="back" href="${back}" aria-label="Terug">${icon('back')}</a>
     <div class="grow"><span class="kicker">${esc(kicker)}</span><h1>${esc(title)}</h1></div></div></header>`;
@@ -374,16 +408,36 @@ function render() {
     if (!page) { location.replace('#/'); return; }
     ({ html } = page); tab = page.nav;
   }
-  app.innerHTML = shell(html, tab, c);
   const key = r.join('/');
-  if (key !== state.lastRoute) { window.scrollTo(0, 0); state.lastRoute = key; }
-  // Actief tabblad in een schuifbare balk in beeld brengen (zonder de pagina te verschuiven).
-  for (const cur of document.querySelectorAll('.subnav [aria-current], .tabs [aria-current]')) {
-    const bar = cur.parentElement;
-    const x = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft;
-    bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
-  }
-  after?.();
+  const changed = key !== state.lastRoute;
+  const dir = changed ? (state.hero ? 'hero' : navDir(state.lastRoute, key)) : null; // DEV-ONLY: richting van de schermwissel
+  const paint = () => {
+    app.innerHTML = shell(html, tab, c);
+    app.classList.toggle('fx-in', changed); // gestaffeld inkomen alleen bij een nieuwe pagina, niet bij elke tik
+    if (dir === 'hero') FX.heroTarget();
+    if (changed) window.scrollTo(0, 0);
+    // Actief tabblad in een schuifbare balk in beeld brengen (zonder de pagina te verschuiven).
+    for (const cur of document.querySelectorAll('.subnav [aria-current], .tabs [aria-current]')) {
+      const bar = cur.parentElement;
+      const x = cur.getBoundingClientRect().left - bar.getBoundingClientRect().left + bar.scrollLeft;
+      bar.scrollLeft = x - (bar.clientWidth - cur.offsetWidth) / 2;
+    }
+    FX.afterRender(key, changed);
+    after?.();
+  };
+  state.lastRoute = key; state.hero = false;
+  if (dir && FX.canVT() && app.firstElementChild) FX.navigate(dir, paint); else paint();
+}
+
+// DEV-ONLY: vooruit (dieper of naar rechts in de onderbalk) schuift van rechts, terug van links; eerste scherm na laden/inloggen is een zachte overgang
+function navDir(prev, key) {
+  if (prev == null) return 'fade';
+  const parts = (k) => k.split('/').filter(Boolean);
+  const dp = parts(prev).length, dk = parts(key).length;
+  if (dk !== dp) return dk > dp ? 'fwd' : 'back';
+  const tabs = NAV.map((n) => n[1].slice(2));
+  const ia = tabs.indexOf(parts(prev)[0] ?? ''), ib = tabs.indexOf(parts(key)[0] ?? '');
+  return ia >= 0 && ib >= 0 && ib < ia ? 'back' : 'fwd';
 }
 
 // ───────── Pagina's ─────────
@@ -423,7 +477,10 @@ async function loadUitleg() {
   const els = [...document.querySelectorAll('[data-uitleg]')];
   if (!els.length) return;
   const { data, error } = await sb.storage.from('uitleg').createSignedUrls(els.map((e) => e.dataset.uitleg), 3600);
-  if (error) { toast(errText(error), true); return; }
+  if (error) { // DEV-ONLY: foutmelding met 'Opnieuw proberen' in plaats van alleen een toast
+    els.forEach((e) => e.closest('.card')?.replaceChildren(Object.assign(document.createElement('div'), { className: 'errstate', innerHTML: `<b>Kon de video niet laden</b><p class="muted small m0">${esc(errText(error))}</p><button class="btn ghost" data-action="uitleg-retry">Opnieuw proberen</button>` })));
+    return;
+  }
   for (const e of els) {
     const u = data.find((d) => d.path === e.dataset.uitleg)?.signedUrl;
     if (!u || !e.isConnected) continue;
@@ -436,7 +493,7 @@ async function loadUitleg() {
 function viewProfile() {
   const m = state.me;
   return `${pageHead('Profiel')}
-    <div class="card profile-card">
+    <div class="card profile-card" data-tilt>
       ${avatar(m, 'lg')}
       <div><b>${esc(fullName(m))}</b><div class="muted small">@${esc(m.username)} · ${ROLE_LABEL[m.role]}${m.is_admin ? ' · Admin' : ''}</div></div>
       <div class="btn-row">
@@ -512,7 +569,7 @@ function viewAdminMembers() {
       ${roleBadge(m)}${m.is_admin ? ' <span class="badge grey">Admin</span>' : ''}${m.is_hidden ? ' <span class="badge grey">Verborgen</span>' : ''}
     </button>`).join('');
   return `${pageHead('Teamleden en rollen', 'Beheer')}
-    <label class="search"><span hidden>Zoeken</span><input type="search" placeholder="Zoek op naam of gebruikersnaam" value="${esc(state.adminQuery)}" data-input="admin-search"></label>
+    <label class="search"><span hidden>Zoeken</span><input type="search" placeholder="Zoek op naam of gebruikersnaam" value="${esc(state.adminQuery)}" data-input="admin-search" enterkeyhint="search" autocomplete="off"><button type="button" class="clear" data-action="search-clear" aria-label="Zoekveld leegmaken">${icon('x')}</button></label>
     <div class="chips">${chips}</div>
     ${people.length ? `<div class="list" data-member-list>${rows}</div>` : '<div class="card empty" data-member-list><p>Niemand gevonden.</p></div>'}
     <p class="muted small">Nieuwe accounts zijn altijd Speler. Gastplekken staan bij Selectie en staf.</p>`;
@@ -716,11 +773,12 @@ const ACTIONS = {
     const key = el.dataset.key, id = key.slice(5), periodes = lineupDraft(ctx(), key), gn = lineupGasten(ctx(), key);
     if (!periodes[1] || !periodes[2]) return toast('Vul eerst wisselbeurt 1 en 2 in', true);
     if (!confirm('Definitief maken? Dan ziet iedereen deze opstelling en de wisselbeurten op de wedstrijdkaart.')) return;
+    const rect = el.getBoundingClientRect();
     const ok = await busy(el, async () => { must(await sb.rpc('publish_lineup', { p_wedstrijd: id, p_periodes: lineupIds(periodes), p_gasten: gastIds(gn) })); return true; });
     if (!ok) return;
     state.lu.team[id] = { periodes, gasten: gn };
     (state.lu.concepts[id] ??= {})[state.me.username] = { periodes, gasten: gn, updated_at: new Date().toISOString() };
-    applyLineupToMatch(id); luClear(key); render(); toast('Definitief: iedereen ziet de opstelling');
+    applyLineupToMatch(id); luClear(key); render(); toast('Definitief: iedereen ziet de opstelling'); FX.confetti(rect);
   },
   'lu-take': (el) => {
     const t = state.lu.concepts[el.dataset.key.slice(5)]?.[el.dataset.from];
@@ -740,25 +798,31 @@ const ACTIONS = {
   },
   'att-view': (el) => { const h = attendanceSheet(ctx(), el.dataset.id); if (!h) return; sheet.innerHTML = h; if (!sheet.open) sheet.showModal(); },
   'react': async (el) => {
-    const a = findActivity(el.dataset.id);
-    if (!a || a.reacties[state.me.username] === el.dataset.v) return;
-    const ok = await busy(el, async () => { must(await sb.rpc('set_my_attendance', { p_activiteit: a.id, p_status: el.dataset.v })); return true; });
-    if (!ok) return;
-    a.reacties[state.me.username] = el.dataset.v;
-    render(); toast(el.dataset.v === 'ja' ? 'Opgeslagen: aanwezig' : 'Opgeslagen: afwezig');
+    const a = findActivity(el.dataset.id), me = state.me.username, v = el.dataset.v;
+    if (!a || a.reacties[me] === v) return;
+    // DEV-ONLY: meteen tonen, daarna opslaan; mislukt = terugdraaien (optimistic update)
+    const prev = a.reacties[me];
+    a.reacties[me] = v;
+    FX.afterNextRender(() => FX.popIcon(document.querySelector(`[data-action="react"][data-id="${a.id}"][data-v="${v}"] svg`)));
+    render();
+    const ok = await busy(null, async () => { must(await sb.rpc('set_my_attendance', { p_activiteit: a.id, p_status: v })); return true; });
+    if (!ok) { if (prev === undefined) delete a.reacties[me]; else a.reacties[me] = prev; render(); return; }
+    toast(v === 'ja' ? 'Opgeslagen: aanwezig' : 'Opgeslagen: afwezig');
   },
   'poll-vote': async (el) => {
     const p = state.demo.polls.find((x) => x.id === el.dataset.id), i = Number(el.dataset.i);
     if (!p || p.stemmen[state.me.username] === i) return;
+    const rect = el.getBoundingClientRect();
     const ok = await busy(el, async () => { must(await sb.rpc('poll_vote', { p_poll: p.id, p_optie: i })); return true; });
-    if (ok) { await busy(null, refresh); toast('Stem opgeslagen'); }
+    if (ok) { await busy(null, refresh); FX.burst(rect); toast('Stem opgeslagen'); }
   },
   'motm-vote': async (el) => {
     const w = state.demo.wedstrijden.find((x) => x.id === el.dataset.id), m = memberById(el.dataset.m);
     if (!w || !m) return;
+    const rect = el.getBoundingClientRect();
     const ok = await busy(el, async () => { must(await sb.rpc('motm_vote', { p_wedstrijd: w.id, p_keuze: m.id })); return true; });
     if (!ok) return;
-    w.motm.keuze = keyOfMember(m); state.motmEdit = null; render(); toast('Keuze opgeslagen');
+    w.motm.keuze = keyOfMember(m); state.motmEdit = null; render(); FX.burst(rect, 14); toast('Keuze opgeslagen');
   },
   'motm-change': (el) => { state.motmEdit = el.dataset.id || null; render(); },
   'poll-new': () => openPollSheet(),
@@ -823,6 +887,11 @@ const ACTIONS = {
   'drivers-open': (el) => openDriversSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   'result-open': (el) => openResultSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   // ── Agenda (spelercoach en coach) ──
+  'signup-next': (el) => signupNext(el.form),
+  'signup-back': (el) => signupStep(el.form, 1),
+  'fab-toggle': (el) => { const fab = el.closest('[data-fab]'), open = !fab.classList.contains('open'); setFab(fab, open); },
+  'search-clear': (el) => { const i = el.parentElement.querySelector('input'); FX.dissolveClear(i); i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); },
+  'uitleg-retry': () => render(),
   'act-new': () => openActivitySheet(null),
   // ── Boetepot (spelercoach en coach) ──
   'fine-new': (el) => openFineSheet(el.dataset.key ?? ''),
@@ -952,7 +1021,10 @@ const ACTIONS = {
     const tekst = state.dc.tekst.trim();
     if (!tekst) return toast('Zeg of typ eerst wat Don Carlo moet doen.', true);
     dcMicStop();
+    const think = document.createElement('p'); think.className = 'dc-think shimmer'; think.textContent = 'Don Carlo denkt na…'; // DEV-ONLY
+    el.closest('.btn-row').after(think);
     const res = await busy(el, () => callFunction('don-carlo', { tekst, context: contextFor(state.demo, localDate()) }));
+    think.remove();
     if (!res) return;
     const plan = planFor(res, { D: state.demo, members: ctx().members, keyOf: keyOfMember, today: localDate() });
     Object.assign(state.dc, { plan, done: null, melding: plan.kind === 'niet' ? plan.notes.join(' ') : null });
@@ -1391,6 +1463,7 @@ async function saveResult(form) {
   const prev = w.status === 'gespeeld' ? { p_wedstrijd: w.id, p_voor: w.voor, p_tegen: w.tegen,
     p_goals: w.goals.map((g) => ({ door: g.door === 'eigen' ? null : idOfKey(g.door), assist: g.assist ? idOfKey(g.assist) : null })),
     p_kaarten: (w.kaarten ?? []).map((k) => ({ speler: idOfKey(k.speler), kleur: k.kleur })) } : null;
+  const btnRect = form.querySelector('[type=submit]').getBoundingClientRect();
   const ok = await busy(form.querySelector('[type=submit]'), async () => {
     must(await sb.rpc('set_match_result', { p_wedstrijd: w.id, p_voor: voor, p_tegen: tegen, p_goals: goals, p_kaarten: kaarten })); return true;
   });
@@ -1398,6 +1471,7 @@ async function saveResult(form) {
   if (form.dataset.dc) await dcDone('uitslag_odc', `${w.thuis} – ${w.uit}: ODC ${voor}, tegenstander ${tegen}, ${goals.length} doelpunt${goals.length === 1 ? '' : 'en'}, ${kaarten.length} kaart${kaarten.length === 1 ? '' : 'en'}`,
     async () => must(await (prev ? sb.rpc('set_match_result', prev) : sb.rpc('clear_match_result', { p_wedstrijd: w.id }))));
   sheet.close(); await busy(null, refresh); toast('Uitslag opgeslagen');
+  if (voor > tegen) FX.confetti(btnRect); // DEV-ONLY: feest bij winst
 }
 
 // Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.
@@ -1547,7 +1621,7 @@ function viewDonCarlo(c) {
     ${d.melding ? `<div class="card"><b>Don Carlo begreep het niet helemaal</b><p class="small m0">${esc(d.melding)}</p></div>` : ''}
     ${d.done ? `<div class="card between"><span class="small"><b>Gedaan via Don Carlo</b><br>${esc(d.done.samenvatting)}</span>
       <button class="btn ghost sm" data-action="dc-undo">${icon('undo')}Ongedaan maken</button></div>` : ''}`
-    : `<div class="card dc-intro"><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches, coaches en trainers kunnen hem iets laten doen.</p></div>`;
+    : `<div class="card dc-intro" data-tilt><img src="icons/doncarlo.png" alt="" width="72" height="72"><p class="m0">Don Carlo helpt de coach: hij zet een gesproken of getypte zin om in een ingevuld formulier. Alleen spelercoaches, coaches en trainers kunnen hem iets laten doen.</p></div>`;
   const li = (items) => `<ul class="dc-list">${items.map((t) => `<li>${t}</li>`).join('')}</ul>`;
   return `${pageHead('Don Carlo', 'Vraag aan', '#/')}
     ${vraag}
@@ -1555,12 +1629,10 @@ function viewDonCarlo(c) {
       <h2 class="list-title">Wat kan Don Carlo?</h2>
       ${li(['Een <b>boete</b> uitdelen aan een speler, uit de boetelijst.', 'De <b>uitslag van ODC</b> invullen, met doelpunten, assists en kaarten.',
         'Een <b>overige uitslag</b> in de competitie invullen; de stand rekent zichzelf door.', 'Een wedstrijd van ODC <b>verplaatsen</b> (datum, tijd of locatie) of <b>afgelasten</b>.'])}
-      <h2 class="list-title">Limieten</h2>
-      ${li(['Alleen <b>spelercoaches, coaches en trainers</b> kunnen Don Carlo iets laten doen.', '<b>Eén opdracht</b> per keer, hoogstens <b>300 tekens</b>.',
+      <details><summary class="list-title">Limieten</summary>${li(['Alleen <b>spelercoaches, coaches en trainers</b> kunnen Don Carlo iets laten doen.', '<b>Eén opdracht</b> per keer, hoogstens <b>300 tekens</b>.',
         'Hoogstens <b>40 vragen per 24 uur</b> per persoon.', 'Hij <b>slaat niets op</b> zonder jouw OK: hij vult het formulier in, jij controleert en drukt op Opslaan.',
-        'Twijfelt hij over een naam of boete, dan kies je zelf. Alles kun je achteraf gewoon met de knoppen wijzigen.', 'Vragen beantwoorden (zoals "wie is topscorer?") kan hij nog niet.'])}
-      <h2 class="list-title">Privacy</h2>
-      <p class="small m0">Je zin gaat naar Google Gemini (of als reserve naar Groq) om te begrijpen wat je bedoelt; bij de gratis versie mag Google die zin gebruiken om te verbeteren. Er gaat geen spelerslijst mee. Inspreken in Chrome gaat via de spraakdienst van Google. In het logboek staat "via Don Carlo".</p>
+        'Twijfelt hij over een naam of boete, dan kies je zelf. Alles kun je achteraf gewoon met de knoppen wijzigen.', 'Vragen beantwoorden (zoals "wie is topscorer?") kan hij nog niet.'])}</details>
+      <details><summary class="list-title">Privacy</summary><p class="small m0">Je zin gaat naar Google Gemini (of als reserve naar Groq) om te begrijpen wat je bedoelt; bij de gratis versie mag Google die zin gebruiken om te verbeteren. Er gaat geen spelerslijst mee. Inspreken in Chrome gaat via de spraakdienst van Google. In het logboek staat "via Don Carlo".</p></details>
     </div>`;
 }
 
@@ -1590,8 +1662,37 @@ function onClick(e) {
   ACTIONS[el.dataset.action](el, e);
 }
 
+// DEV-ONLY: controleren als je klaar bent met typen (niet tijdens typen)
+const FIELD_CHECK = {
+  username: (v) => (USERNAME.test(v.trim().toLowerCase()) ? '' : 'Gebruik 3 tot 20 tekens: kleine letters, cijfers, punt, - of _.'),
+  password: (v) => (v.length >= MIN_PASSWORD ? '' : `Minimaal ${MIN_PASSWORD} tekens.`),
+  password2: (v, f) => (v === f.password.value ? '' : 'De wachtwoorden zijn niet gelijk.'),
+};
+function fieldError(el, msg) {
+  const label = el.closest('label'); if (!label) return;
+  let m = label.querySelector('.field-err');
+  if (!msg) { m?.remove(); el.classList.remove('invalid'); el.removeAttribute('aria-invalid'); return; }
+  if (!m) { m = document.createElement('small'); m.className = 'field-err'; m.setAttribute('role', 'alert'); label.append(m); }
+  const was = el.classList.contains('invalid');
+  m.textContent = msg; el.classList.add('invalid'); el.setAttribute('aria-invalid', 'true');
+  if (!was) FX.shake(el);
+}
+function onBlur(e) {
+  const el = e.target, kind = el.form?.dataset.form;
+  if (kind !== 'signup' && kind !== 'force-password') return;
+  const chk = FIELD_CHECK[el.name];
+  if (chk && el.value && (el.name !== 'username' || kind === 'signup')) fieldError(el, chk(el.value, el.form));
+}
+const setFab = (fab, open) => {
+  fab.classList.toggle('open', open);
+  fab.querySelector('.fab-main').setAttribute('aria-expanded', String(open));
+  fab.querySelectorAll('.fab-i').forEach((b) => { b.tabIndex = open ? 0 : -1; });
+};
+const closeFab = () => { const f = document.querySelector('[data-fab].open'); if (f) setFab(f, false); };
+
 function onInput(e) {
   const el = e.target;
+  if (el.classList.contains('invalid')) fieldError(el, ''); // foutmelding weg zodra je weer typt
   if (el.dataset.input === 'dc') { state.dc.tekst = el.value; return; }
   if (el.form?.dataset.form === 'result' && el.name === 'voor') {
     // doelpuntregels volgen de eigen score; wat al was ingevuld blijft staan
@@ -1690,7 +1791,25 @@ async function login(form) {
   // gelukt: onAuthStateChange start de app
 }
 
+// DEV-ONLY: aanmelden in twee stappen (account, daarna profiel); Enter in stap 1 gaat naar stap 2
+const signupStep = (form, n) => {
+  form.dataset.step = String(n);
+  form.querySelector('.step1').inert = n !== 1; form.querySelector('.step2').inert = n !== 2;
+  form.querySelector('[data-stephint]').textContent = `Stap ${n} van 2`;
+  formError(form);
+  form.querySelector(n === 1 ? '[name=username]' : '[name=first_name]')?.focus({ preventScroll: true });
+};
+function signupNext(form) {
+  const f = new FormData(form), username = String(f.get('username') ?? '').trim().toLowerCase(), password = String(f.get('password') ?? '');
+  if (!USERNAME.test(username)) return formError(form, 'Gebruikersnaam: 3 tot 20 tekens, alleen kleine letters, cijfers, punt, - of _.');
+  if (password.length < MIN_PASSWORD) return formError(form, `Het wachtwoord moet minimaal ${MIN_PASSWORD} tekens hebben.`);
+  if (password !== f.get('password2')) return formError(form, 'De wachtwoorden zijn niet gelijk.');
+  if (!String(f.get('code') ?? '').trim()) return formError(form, 'Vul de teamcode in.');
+  signupStep(form, 2);
+}
+
 async function signup(form) {
+  if (form.dataset.step === '1') return signupNext(form);
   const f = new FormData(form);
   const v = (k) => String(f.get(k) ?? '').trim();
   const username = v('username').toLowerCase();

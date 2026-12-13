@@ -826,7 +826,7 @@ function toepSetup(c) {
         <button class="btn ghost sm" data-action="toep-del" data-i="${i}" aria-label="${esc(n)} weghalen">${icon('x')}</button></li>`).join('')}</ol>`
         : '<p class="muted small m0">Voeg minstens 2 spelers toe, in de volgorde waarin jullie aan tafel zitten.</p>'}
       <form data-form="toep-add" class="toep-add" novalidate><label class="sr-only" for="toep-naam">Naam</label>
-        <input id="toep-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+        <input id="toep-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done" list="spelers">
         <button class="btn primary" type="submit"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>Toevoegen</button></form>
       ${recent.length ? `<p class="muted small m0">Het team: tik om toe te voegen</p><div class="chips">${recent.map((n) => `<button data-action="toep-add" data-naam="${esc(n)}"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>${esc(n)}</button>`).join('')}</div>` : ''}
     </div>
@@ -883,7 +883,7 @@ export function toepJoinSheet(c) {
   const p = c.toep.potje, team = [...new Set(kantineLeden(c).map((m) => m.first_name))].filter((n) => !p.spelers.some((s) => s.naam.toLowerCase() === n.toLowerCase())).slice(0, 16);
   return `<div class="sheet-body"><div class="sheet-head"><div class="grow"><h2>Speler toevoegen</h2><div class="muted small">Doet mee vanaf nu en begint op 0.</div></div></div>
     <form data-form="toep-join" class="toep-add" novalidate><label class="sr-only" for="toep-join-naam">Naam</label>
-      <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+      <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done" list="spelers">
       <button class="btn primary" type="submit">Toevoegen</button></form>
     ${team.length ? `<p class="muted small m0">Het team: tik om toe te voegen</p><div class="chips">${team.map((n) => `<button data-action="toep-join" data-naam="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
     <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
@@ -1101,9 +1101,15 @@ function widget(c, key, i, home) {
     ${w.hub ? `<a class="w-link" href="#/${href}">` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
 }
 
+// DEV-ONLY: begroeting; de tweede regel komt een fractie later (CSS, alleen bij het openen van de pagina)
+function begroeting(c) {
+  const h = new Date().getHours(), g = h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond', n = upcoming(c)[0];
+  return `<div class="greet"><h1 class="line">${g}, ${esc(c.me.first_name)}</h1>${n ? `<p class="line muted m0">${esc(n.titel)} · ${esc(dShort(n.datum))}${n.tijd ? `, ${esc(String(n.tijd).slice(0, 5))}` : ''}</p>` : ''}</div>`;
+}
+
 export function portaal(c) {
   const home = resolveHome(c, c.home);
-  return `<h1 class="sr-only">Home</h1>
+  return `${begroeting(c)}
     ${needsPositions(c) ? `<a class="pinned" href="#/profiel">${icon('field')}<span class="grow"><b>Kies je posities</b><span class="small">Geef in je profiel je 1e en 2e positie op; daarmee begint de opstelling.</span></span></a>` : ''}
     <div class="portal">${home.map((k, i) => widget(c, k, i, home)).join('')}</div>`;
 }

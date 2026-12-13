@@ -8,4 +8,5 @@ for (const f of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
   assert.ok(!/\son[a-z]+="/.test(s), `${f}: inline event handlers worden door de CSP geblokkeerd`);
 }
 assert.match(readFileSync(new URL('../app/index.html', import.meta.url), 'utf8'), /style-src 'self'/, 'CSP staat in index.html');
+assert.match(readFileSync(new URL('../app/dev/index.html', import.meta.url), 'utf8'), /style-src 'self'/, 'CSP staat in dev/index.html');
 console.log('csp.test: alles goed');
