@@ -711,3 +711,280 @@ button.ks-krat:focus-visible { outline: 3px solid var(--red); outline-offset: 4p
 /* ───────── Uitleg (instructievideo's) ───────── */
 .uitleg { display: grid; gap: 6px; }
 .uitleg-video { display: block; width: 100%; max-height: 70vh; margin-top: 6px; border-radius: 12px; background: #F1F4F8; aspect-ratio: 720 / 1566; }
+
+/* dev-versie: herkenbaar naast de live app */
+
+/* ═════════ Animatie en UI: tips uit de "Animatie- en UI-referentie" (getest in de dev-versie, live 2026-12-13) ═════════ */
+:root {
+  --ease: cubic-bezier(0.32, 0.72, 0, 1);       /* één eigen curve voor de hele app (f13) */
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);   /* in- en uitgaan (f10) */
+  --ease-io: cubic-bezier(0.65, 0, 0.35, 1);    /* bewegen op het scherm (f11) */
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);  /* kleine overshoot (a9) */
+  interpolate-size: allow-keywords;             /* b5: height auto laten animeren */
+}
+/* c11: zachte tinten perceptueel gemengd (OKLCH), zodat blauw en rood even licht ogen */
+@supports (color: color-mix(in oklch, red, blue)) {
+  :root { --blue-soft: color-mix(in oklch, var(--blue) 9%, #fff); --red-soft: color-mix(in oklch, var(--red) 9%, #fff); }
+}
+
+/* Tekst en cijfers (c1, c3, c5, c9, c12, c15) */
+html { -webkit-tap-highlight-color: transparent; touch-action: manipulation; /* e2, e8 */
+  scroll-padding-top: calc(var(--top-h) + var(--safe-t) + 8px); scroll-padding-bottom: calc(var(--nav-h) + var(--safe-b) + 16px); } /* d6 */
+body { font-kerning: normal; font-variant-numeric: tabular-nums; }
+:is(main, .auth) p { line-height: 1.5; max-width: 65ch; text-wrap: pretty; }
+:is(main, .auth) p.center { margin-inline: auto; }
+:is(h1, h2, h3, .form-title) { text-wrap: balance; }
+.list-title, .k-label, .sec .kicker { letter-spacing: .08em; }
+[id] { scroll-margin-top: calc(var(--top-h) + var(--safe-t) + 16px); }
+.top .brand img { aspect-ratio: 240 / 218; }
+
+/* Invoer (e1, e9, d7) */
+input, select, textarea { font-size: max(16px, 1rem); }
+input.invalid, select.invalid { border-color: var(--red); background: var(--red-soft); }
+.field-err { color: var(--red); font-weight: 600; font-size: .8125rem; }
+a[href], button:not(:disabled), summary, select, [data-action], label.btn { cursor: pointer; } /* c16 */
+
+/* Tikgebieden minimaal 44px (c8, d2, f9) */
+.btn.sm, .tabs a { min-height: var(--tap); }
+.chips button { position: relative; }
+.chips button::before { content: ""; position: absolute; inset: -4px 0; }
+
+/* Horizontale rijen landen op een item (e10) en rekken niet door naar de pagina (b10) */
+.chips, .tabs, .subnav { scroll-snap-type: x proximity; overscroll-behavior-x: contain; scroll-padding-inline: 8px; }
+.chips > *, .tabs > *, .subnav > * { scroll-snap-align: start; }
+
+/* Onderblad: komt vanuit de onderrand, veegbaar, scrollt niet door (b1, c10, e6, b9) */
+dialog#sheet { transform-origin: 50% 100%; overscroll-behavior: contain; }
+dialog#sheet .sheet-head { touch-action: none; position: relative; }
+dialog#sheet .sheet-head::before { content: ""; position: absolute; top: -12px; left: 50%; translate: -50% 0; width: 40px; height: 4px; border-radius: 2px; background: var(--line); }
+
+/* Melding (a7, a17, d9) */
+#toast { translate: -50% 0; transform: none; display: flex; align-items: center; gap: 10px; width: max-content; }
+#toast::before { flex: none; width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; font-weight: 800; font-size: .8125rem; }
+#toast:not(.error)::before { content: "✓"; background: #fff; color: var(--blue); }
+#toast.error::before { content: "!"; background: #fff; color: var(--red); }
+
+/* Deeltjes bij een keuze (a18) */
+.fx-p { position: fixed; z-index: 60; width: 5px; height: 5px; border-radius: 50%; pointer-events: none; }
+
+/* Zoekveld met wissen en oplossen (a11) */
+label.search { position: relative; }
+label.search input { padding-right: 48px; }
+label.search input::-webkit-search-cancel-button { display: none; }
+.clear { position: absolute; right: 2px; bottom: 2px; width: 44px; height: 44px; border: 0; background: none; color: var(--muted); display: grid; place-items: center; }
+input:placeholder-shown ~ .clear { display: none; }
+.fx-dissolve { position: absolute; left: 15px; top: 50%; translate: 0 -50%; max-width: calc(100% - 64px); overflow: hidden; white-space: nowrap; pointer-events: none; font: inherit; font-weight: 400; }
+.fx-dissolve span { display: inline-block; }
+
+/* Kaartje kantelt met een glans (a1) */
+[data-tilt] { position: relative; overflow: hidden; transition: transform .15s ease-out; }
+[data-tilt]::after { content: ""; position: absolute; inset: 0; pointer-events: none; opacity: 0; transition: opacity .2s;
+  background: radial-gradient(circle at var(--x, 50%) var(--y, 50%), rgba(255, 255, 255, .5), transparent 45%); }
+@media (hover: hover) { [data-tilt]:hover::after { opacity: 1; } }
+
+/* Glans over tekst (a14) en skeleton (a12) */
+.shimmer { background: linear-gradient(90deg, #8A96A6 0%, #8A96A6 40%, var(--text) 50%, #8A96A6 60%, #8A96A6 100%); background-size: 250% 100%;
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: fx-sh 1.6s linear infinite; }
+.dc-think { text-align: center; font-weight: 600; margin: 8px 0 0; }
+@keyframes fx-sh { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.skel-page { max-width: 720px; margin: 0 auto; padding: calc(10px + var(--safe-t)) 16px; }
+.skel-top { display: flex; align-items: center; gap: 10px; height: 45px; margin-bottom: 20px; }
+.skel-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.skel { display: block; border-radius: 12px; background: linear-gradient(90deg, #EEF2F6 25%, #F8FAFC 50%, #EEF2F6 75%); background-size: 200% 100%; animation: fx-skel 1.4s linear infinite; }
+.skel-c { width: 34px; height: 34px; border-radius: 50%; } .skel-l { width: 140px; height: 18px; } .skel-b { height: 120px; }
+@keyframes fx-skel { to { background-position: -200% 0; } }
+
+/* Begroeting (a13) */
+.greet { margin: 2px 0 14px; }
+.greet h1 { margin: 0; font-size: 1.5rem; line-height: 1.2; }
+.greet p { font-size: .9375rem; }
+
+/* Foutstatus in plaats van eindeloos laden (d8) */
+.errstate { display: grid; gap: 8px; justify-items: start; }
+
+/* Aanmelden in twee stappen (b4) */
+.steps { display: grid; overflow: hidden; margin: -4px; padding: 4px; }
+.step { grid-area: 1 / 1; display: grid; gap: 14px; align-content: start; }
+form[data-step="1"] [data-s2], form[data-step="2"] [data-s1] { display: none; }
+@media (prefers-reduced-motion: no-preference) { .step { transition: translate 350ms var(--ease-io), opacity 250ms; } }
+form[data-step="1"] .step2 { translate: 100%; opacity: 0; }
+form[data-step="2"] .step1 { translate: -100%; opacity: 0; }
+
+/* Uitklappers (b5, c19) */
+details > summary { display: flex; align-items: center; gap: 6px; min-height: var(--tap); list-style: none; }
+details > summary::-webkit-details-marker { display: none; }
+details > summary::after { content: ""; width: 8px; height: 8px; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); rotate: 45deg; transition: rotate .25s var(--ease); }
+details[open] > summary::after { rotate: -135deg; }
+details > summary.list-title { margin: 8px 0 0; }
+details::details-content { height: 0; overflow: clip; transition: height .25s var(--ease-io), content-visibility .25s allow-discrete; }
+details[open]::details-content { height: auto; }
+
+/* Vinkje dat zichzelf tekent (a20) */
+.check input[type="checkbox"] { appearance: none; -webkit-appearance: none; flex: none; width: 22px; height: 22px; margin: 0; display: grid; place-items: center;
+  border: 1.5px solid #94A3B8; border-radius: 6px; background: #fff; }
+.check input[type="checkbox"]::after { content: ""; width: 14px; height: 14px; background: #fff;
+  clip-path: polygon(8% 54%, 20% 42%, 40% 62%, 78% 18%, 92% 30%, 40% 88%);
+  -webkit-mask: linear-gradient(#000 0 0) left / 0% 100% no-repeat; mask: linear-gradient(#000 0 0) left / 0% 100% no-repeat; }
+.check input[type="checkbox"]:checked { background: var(--blue); border-color: var(--blue); }
+.check input[type="checkbox"]:checked::after { -webkit-mask-size: 100% 100%; mask-size: 100% 100%; }
+.check input[type="checkbox"]:disabled { opacity: .5; }
+
+/* Snel toevoegen voor de staf: vloeibaar uitklappend plusmenu (a5, a16) */
+.fab { position: fixed; right: 16px; bottom: calc(var(--nav-h) + var(--safe-b) + 16px); width: 56px; height: 56px; z-index: 9; }
+.fab-goo { position: absolute; inset: 0; filter: url(#goo) drop-shadow(0 2px 6px rgba(24, 40, 59, .3)); pointer-events: none; }
+.fab .dot { position: absolute; left: 4px; top: 4px; width: 48px; height: 48px; border-radius: 50%; background: var(--blue); will-change: translate; }
+.fab .dot.dm { left: 0; top: 0; width: 56px; height: 56px; }
+.fab-main { position: absolute; inset: 0; border: 0; border-radius: 50%; background: none; color: #fff; display: grid; place-items: center; }
+.fab-main svg { width: 26px; height: 26px; }
+.fab-i { position: absolute; left: 4px; top: 4px; width: 48px; height: 48px; border: 0; border-radius: 50%; background: none; color: #fff; display: grid; place-items: center; opacity: 0; pointer-events: none; will-change: translate; }
+.fab-i svg { width: 22px; height: 22px; }
+.fab-l { position: absolute; right: 58px; top: 50%; translate: 0 -50%; white-space: nowrap; background: var(--text); color: #fff; padding: 6px 10px; border-radius: 10px; font-size: .8125rem; font-weight: 600; opacity: 0; scale: .9; transform-origin: right center; }
+.fab.open .fab-i { opacity: 1; pointer-events: auto; }
+.fab.open .fab-l { opacity: 1; scale: 1; }
+.fab.open .d1, .fab.open .i1 { translate: 0 -64px; }
+.fab.open .d2, .fab.open .i2 { translate: 0 -120px; }
+.fab.open .d3, .fab.open .i3 { translate: 0 -176px; }
+.fab.open .fab-main svg { rotate: 45deg; }
+.fab::before { content: ""; position: fixed; inset: 0; background: rgba(255, 255, 255, .78); opacity: 0; pointer-events: none; }
+.fab.open::before { opacity: 1; pointer-events: auto; }   /* waas achter het open menu; tikken erop sluit het */
+/* Kantine-rij: drie bolletjes links van Kantine, label erboven; de andere labels gaan weg zodat niets overlapt */
+.fab-s { text-decoration: none; }
+.fab-sl { position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; white-space: nowrap; background: var(--text); color: #fff;
+  padding: 3px 7px; border-radius: 8px; font-size: .75rem; font-weight: 600; opacity: 0; scale: .9; transform-origin: center bottom; }
+.fab .dot.s1, .fab .dot.s2, .fab .dot.s3 { width: 44px; height: 44px; left: 6px; top: 6px; }
+.fab-s { width: 44px; height: 44px; left: 6px; top: 6px; }
+.fab.open .dot.s1, .fab.open .dot.s2, .fab.open .dot.s3, .fab.open .fab-s { translate: 0 -176px; }
+.fab.sub .dot.s1, .fab.sub .s1 { translate: -70px -176px; }
+.fab.sub .dot.s2, .fab.sub .s2 { translate: -142px -176px; }
+.fab.sub .dot.s3, .fab.sub .s3 { translate: -214px -176px; }
+.fab.open:not(.sub) .fab-s { opacity: 0; pointer-events: none; }
+.fab.sub .fab-sl { opacity: 1; scale: 1; }
+.fab.sub .fab-l { opacity: 0; scale: .9; }
+.fab.sub .i3 { background: color-mix(in oklch, var(--red) 85%, #000); }
+.fab .dot.s1, .fab .dot.s2, .fab .dot.s3 { opacity: 0; }
+.fab.sub .dot.s1, .fab.sub .dot.s2, .fab.sub .dot.s3 { opacity: 1; }
+
+/* Eigen keuzelijst voor een homevak (Rob 2026-12-13): stijl van de app, gekozen onderwerp rood */
+.w-menu { border: 0; background: none; padding: 0; font: inherit; }
+.w-menu::before { content: ""; position: absolute; inset: -4px -2px -12px -10px; }   /* tikgebied ±44px (c8) */
+.w-klein .w-menu::before { inset: -2px -2px -18px -14px; }
+.w-menu svg { transition: rotate .2s var(--ease); }
+.w-menu[aria-expanded="true"] svg { rotate: 180deg; }
+.w-menu:focus-within { outline: none; }
+.w-menu:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; border-radius: 8px; }
+.wpop { position: fixed; inset: auto; margin: 0; padding: 6px; overflow-y: auto; overscroll-behavior: contain;
+  background: #fff; color: var(--text); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(24, 40, 59, .18), 0 2px 6px rgba(24, 40, 59, .08); }
+.wpop-h { padding: 8px 10px 2px; font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+.wpop-g { padding: 10px 10px 4px; font-size: .6875rem; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; color: var(--blue); }
+.wpop-o { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; min-height: var(--tap); padding: 7px 10px 7px 12px;
+  border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; text-align: left; }
+.wpop-o .grow { display: grid; min-width: 0; }
+.wpop-o b { font-weight: 600; }
+.wpop-o .small { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wpop-o svg { flex: none; width: 18px; height: 18px; }
+.wpop-o[aria-selected="true"] { background: var(--red-soft); color: var(--red); }
+.wpop-o[aria-selected="true"]::before { content: ""; position: absolute; left: 3px; top: 10px; bottom: 10px; width: 3px; border-radius: 2px; background: var(--red); }
+.wpop-o[aria-selected="true"] .small { color: color-mix(in oklch, var(--red) 65%, var(--muted)); }
+.wpop-o:active { background: var(--blue-soft); }
+.wpop-o:focus-visible { outline: 2px solid var(--blue); outline-offset: -2px; }
+@media (hover: hover) { .wpop-o:not([aria-selected="true"]):hover { background: #F8FAFC; } }
+
+/* Dezelfde boete nog een keer: eerste tik maakt de knop rood met het bedrag, tweede tik deelt uit */
+.fine-again { position: relative; }
+.fine-again .lbl { position: absolute; right: calc(100% + 6px); top: 50%; translate: 0 -50%; padding: 8px 12px; border-radius: 10px;
+  background: var(--red); color: #fff; font-weight: 700; white-space: nowrap; box-shadow: 0 4px 12px rgba(224, 4, 16, .25);
+  opacity: 0; scale: .9; transform-origin: right center; pointer-events: none; }
+.fine-again.arm { background: var(--red); border-color: var(--red); color: #fff; }
+.fine-again.arm .lbl { opacity: 1; scale: 1; pointer-events: auto; }   /* label hoort bij de knop: ook daarop tikken bevestigt */
+.row:has(.fine-again) .name { white-space: normal; overflow: visible; }
+@media (prefers-reduced-motion: no-preference) { .fine-again .lbl { transition: opacity .15s, scale .25s var(--spring); } }
+
+/* Plusknop van de staf mag het laatste vak niet afdekken: ruimte om eronder vandaan te scrollen */
+#app:has(.fab) .portal { margin-bottom: 76px; }
+#app:has(.fab) ~ #toast { bottom: calc(var(--nav-h) + var(--safe-b) + 84px); }  /* melding boven de plusknop */
+
+/* Slepen: opgepakt spelertje wordt groter met schaduw (f18) */
+.drag-ghost { scale: 1.3; box-shadow: 0 8px 18px rgba(0, 0, 0, .35); will-change: transform; }
+
+/* Hover alleen waar hij bestaat (e4, f12); bewegen doet het kind, niet de ouder (f8); lijstrijen direct (f7) */
+@media (hover: hover) {
+  .row:hover, .panel:hover { background: #F8FAFC; }
+  .btn.primary:hover { background: color-mix(in oklch, var(--blue) 88%, #000); }
+  .btn.ghost:hover { background: #F8FAFC; }
+  .panel:hover .more svg, .secrow:hover > svg:last-child { translate: 3px 0; }                       /* a19 */
+  .avatars:hover .avatar { margin-left: -2px; }                                                      /* a9: waaieren uit */
+  .avatars .avatar:hover { translate: 0 -6px; }                                                      /* a8: buren tillen mee */
+  .avatars .avatar:hover + .avatar, .avatars .avatar:has(+ .avatar:hover) { translate: 0 -3px; }
+}
+
+/* Bewegingen (alleen als je dat niet hebt uitgezet) */
+@media (prefers-reduced-motion: no-preference) {
+  .row { transition: none; }
+  :is(.btn, .chips button, .stepper .btn, .nav a, .dc-btn, .panel, .w-link, .fab-main) { transition: scale 150ms ease-out, background-color .12s ease; }
+  :is(.btn, .chips button, .stepper .btn, .nav a, .dc-btn, .panel, .w-link, .fab-main):active { scale: .97; }   /* b2, f1 */
+  @keyframes fx-sheet { from { opacity: 0; translate: 0 32px; scale: .97; } }                              /* b1, f2 */
+  dialog#sheet[open] { animation: fx-sheet 260ms var(--ease); }
+  dialog#sheet[open]::backdrop { animation: fx-fade 200ms ease-out; }
+  @keyframes fx-fade { from { opacity: 0; } }
+  @keyframes fx-ok { from { opacity: 0; scale: .6; filter: blur(8px); } }                                  /* a7 */
+  #toast:not(.error)::before { animation: fx-ok 450ms var(--ease) both; }
+  @keyframes fx-in { from { opacity: 0; translate: 0 8px; } }                                              /* c14, f15 */
+  @keyframes fx-rev { from { opacity: 0; filter: blur(6px); translate: 0 8px; } }                          /* a13 */
+  #app.fx-in :is(.portal .w, .panels .panel, .list > .row:nth-child(-n+8)) { animation: fx-in 300ms var(--ease-out) backwards; }
+  #app.fx-in .greet .line { animation: fx-rev 450ms var(--ease) backwards; }
+  #app.fx-in .greet .line:nth-child(2) { animation-delay: 120ms; }
+  @keyframes fx-lift { from { scale: 1; } }
+  .drag-ghost { animation: fx-lift 160ms var(--spring); }
+  .check input[type="checkbox"] { transition: background .2s, border-color .2s; }
+  .check input[type="checkbox"]::after { transition: mask-size .25s var(--ease) .05s, -webkit-mask-size .25s var(--ease) .05s; }
+  .avatars .avatar { transition: margin-left .5s var(--spring), translate .25s var(--ease); }
+  .w-b, .panel .more svg, .secrow > svg:last-child { transition: translate .25s var(--ease); }
+  .fab .dot, .fab-i { transition: translate .5s var(--spring), opacity .2s; }
+  .fab-l, .fab-sl { transition: opacity .2s .08s, scale .3s var(--spring) .08s; }
+  .fab.sub .fab-l { transition-delay: 0s; }
+  .fab-main svg { transition: rotate .3s var(--ease); }
+  .fab::before { transition: opacity .2s ease-out; }
+  /* Don Carlo-knop: zachte gloed langs de rand (a15) */
+  .top .dc-btn::before { content: ""; position: absolute; top: -3px; left: 50%; translate: -50% 0; width: 50px; height: 50px; border-radius: 50%; z-index: -1;
+    background: conic-gradient(from var(--fx-a), #6CF, #9F9, #F9C, #C9F, #6CF); filter: blur(7px); opacity: .75; animation: fx-spin 3s linear infinite; }
+  .top .dc-btn { isolation: isolate; }
+  /* Schermwissel (b4, c20): kop- en onderbalk, sectiekop en subnavigatie blijven staan en vervagen hooguit van tekst;
+     de inhoud gaat eerst weg en komt daarna binnen, zodat twee pagina's nooit half door elkaar staan. */
+  .top { view-transition-name: vt-top; }
+  .nav { view-transition-name: vt-nav; }
+  main > header.sec { view-transition-name: vt-sec; }
+  main > header.sec .sec-row > .grow { view-transition-name: vt-title; }
+  /* subnavigatie krijgt in app.js een naam per sectie: zelfde sectie = alleen het streepje verschuift */
+  ::view-transition-group(*) { animation-duration: 200ms; animation-timing-function: var(--ease-io); }
+  ::view-transition-old(*), ::view-transition-new(*) { animation-duration: 160ms; }
+  ::view-transition-old(vt-sec) { animation: none; opacity: 0; }     /* blauwe balk staat meteen goed */
+  ::view-transition-new(vt-sec) { animation: none; }
+  ::view-transition-old(root), ::view-transition-new(root) { mix-blend-mode: normal; }
+  /* weg- en binnenkomen zonder overlap: eerst weg (100ms), dan pas binnen */
+  ::view-transition-old(root), ::view-transition-old(vt-title), ::view-transition-old(*):only-child { animation: fx-out 100ms ease-in both; }
+  ::view-transition-new(root), ::view-transition-new(vt-title), ::view-transition-new(*):only-child { animation: fx-in-up 200ms var(--ease-out) 90ms both; }
+  html[data-nav="fwd"]::view-transition-old(root) { animation-name: fx-out-l; }
+  html[data-nav="fwd"]::view-transition-new(root) { animation-name: fx-in-r; }
+  html[data-nav="back"]::view-transition-old(root) { animation-name: fx-out-r; }
+  html[data-nav="back"]::view-transition-new(root) { animation-name: fx-in-l; }
+  @keyframes fx-out { to { opacity: 0; } }
+  @keyframes fx-in-up { from { opacity: 0; translate: 0 8px; } }
+  @keyframes fx-out-l { to { opacity: 0; translate: -24px 0; } }
+  @keyframes fx-in-r { from { opacity: 0; translate: 24px 0; } }
+  @keyframes fx-out-r { to { opacity: 0; translate: 24px 0; } }
+  @keyframes fx-in-l { from { opacity: 0; translate: -24px 0; } }
+}
+@media (prefers-reduced-motion: reduce) { .shimmer, .skel { animation: none; } .shimmer { background: none; color: var(--muted); } }
+@media (prefers-reduced-motion: no-preference) {
+#app.fx-in .portal .w:nth-child(2), #app.fx-in .panels .panel:nth-child(2), #app.fx-in .list > .row:nth-child(2) { animation-delay: 60ms; }
+#app.fx-in .portal .w:nth-child(3), #app.fx-in .panels .panel:nth-child(3), #app.fx-in .list > .row:nth-child(3) { animation-delay: 120ms; }
+#app.fx-in .portal .w:nth-child(4), #app.fx-in .panels .panel:nth-child(4), #app.fx-in .list > .row:nth-child(4) { animation-delay: 180ms; }
+#app.fx-in .portal .w:nth-child(5), #app.fx-in .panels .panel:nth-child(5), #app.fx-in .list > .row:nth-child(5) { animation-delay: 240ms; }
+#app.fx-in .portal .w:nth-child(6), #app.fx-in .panels .panel:nth-child(6), #app.fx-in .list > .row:nth-child(6) { animation-delay: 300ms; }
+#app.fx-in .portal .w:nth-child(7), #app.fx-in .panels .panel:nth-child(7), #app.fx-in .list > .row:nth-child(7) { animation-delay: 360ms; }
+#app.fx-in .portal .w:nth-child(8), #app.fx-in .panels .panel:nth-child(8), #app.fx-in .list > .row:nth-child(8) { animation-delay: 420ms; }
+}
+
+@property --fx-a { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+@keyframes fx-spin { to { --fx-a: 360deg; } }

@@ -1,4 +1,4 @@
-// DEV-ONLY: bewegings- en gevoelseffecten uit de "Animatie- en UI-referentie" (90 effecten).
+// bewegings- en gevoelseffecten uit de "Animatie- en UI-referentie" (90 effecten).
 // Alles hier respecteert prefers-reduced-motion en werkt onder de strikte CSP (geen inline stijlattributen in de HTML, wel el.animate() en el.style.x = ...).
 const EASE = 'cubic-bezier(0.32, 0.72, 0, 1)';          // standaardcurve van de hele app (tip 13/f13)
 const SPRING = 'cubic-bezier(0.34, 1.56, 0.64, 1)';     // veer met kleine overshoot (a9/f18)
@@ -166,7 +166,7 @@ export function sheetSwipe(sheet) {
 // Kopbalk, onderbalk, sectiekop en subnavigatie staan vast (eigen naam, rustige crossfade); alleen de inhoud beweegt.
 // Oud verdwijnt eerst en nieuw komt daarna, zodat er nooit twee pagina's half door elkaar staan.
 // dir: 'swap' (zelfde niveau: tab of subtab), 'fwd' (dieper), 'back' (terug).
-export const canVT = () => !reduced() && typeof document.startViewTransition === 'function';
+export const canVT = () => !reduced() && typeof document.startViewTransition === 'function' && document.visibilityState === 'visible';
 export function navigate(dir, paint) {
   const root = document.documentElement;
   root.dataset.nav = dir;

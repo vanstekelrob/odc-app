@@ -11,7 +11,7 @@ import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
 import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
-import * as FX from './fx.js'; // DEV-ONLY: bewegings- en gevoelseffecten
+import * as FX from './fx.js'; // bewegings- en gevoelseffecten
 
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
@@ -34,7 +34,7 @@ const state = {
   home: null,               // eigen indeling van de homepage (member_prefs), null = standaard
   read: new Set(),          // gelezen meldingen (per account, tabel notification_reads)
   lastRoute: null,
-  navHint: null,            // DEV-ONLY: soort schermwissel van de laatste tik ({ dir, t })
+  navHint: null,            // soort schermwissel van de laatste tik ({ dir, t })
   oauthError: null,         // foutmelding na terugkomst van Google
   lu: { mine: null, mineGasten: {}, team: {}, concepts: {} }, // opgeslagen opstellingen (spelers als sleutel: gebruikersnaam of 'gast:N')
   luDraft: {},              // niet-opgeslagen opstellingen: 'mine' of 'card:<wedstrijd>' (concept van de coach)
@@ -58,7 +58,7 @@ const NAV = [
 ];
 
 // ───────── Hulpjes ─────────
-function toast(msg, isError = false) { FX.toast(document.getElementById('toast'), msg, isError); } // DEV-ONLY: zachte in/uit, pauze bij hover
+function toast(msg, isError = false) { FX.toast(document.getElementById('toast'), msg, isError); } // zachte in/uit, pauze bij hover
 // Databasefouten zijn al Nederlands (raise exception …); netwerkfouten vertalen we.
 function errText(e) {
   const m = e?.message ?? String(e);
@@ -68,7 +68,7 @@ function errText(e) {
 }
 // Voer een actie uit met de knop uitgeschakeld en een nette foutmelding.
 async function busy(btn, fn, label = 'Bezig…') {
-  const plain = btn && !btn.children.length ? btn.textContent : null; // DEV-ONLY: knoptekst wisselt zacht naar 'Bezig…' (alleen knoppen zonder icoon)
+  const plain = btn && !btn.children.length ? btn.textContent : null; // knoptekst wisselt zacht naar 'Bezig…' (alleen knoppen zonder icoon)
   if (btn) btn.disabled = true;
   if (plain) FX.swapText(btn, label);
   try { return await fn(); } catch (e) { console.error(e); toast(errText(e), true); return undefined; }
@@ -110,7 +110,7 @@ async function uploadMyPhoto(file) {
 
 // ───────── Opstarten ─────────
 async function boot() {
-  // dev-versie: geen eigen service worker (die van de live app dekt dit pad al, netwerk-eerst)
+  // DEV-ONLY: geen eigen service worker (die van de live app dekt dit pad al, netwerk-eerst)
   if (!sb) { app.innerHTML = authFrame('<p class="notice">De app is nog niet gekoppeld aan de database.</p>'); return; }
   state.session = (await sb.auth.getSession()).data.session; // wisselt ook een ?code= van Google in
   readOAuthReturn();
@@ -130,7 +130,7 @@ async function boot() {
   document.addEventListener('pointerup', onPointerUp);
   document.addEventListener('pointercancel', onPointerCancel);
   document.addEventListener('input', onInput);
-  // DEV-ONLY: effecten
+  // effecten
   document.addEventListener('focusout', onBlur);
   document.addEventListener('pointermove', FX.tilt);
   document.addEventListener('pointerout', FX.tiltEnd);
@@ -162,14 +162,14 @@ const backHere = () => location.origin + location.pathname;
 
 async function start() {
   if (!state.session) { state.me = null; return renderAuth(); }
-  if (!state.me) app.innerHTML = FX.skeleton(); // DEV-ONLY: skeleton tijdens laden
+  if (!state.me) app.innerHTML = FX.skeleton(); // skeleton tijdens laden
   try { await loadCore(); } catch (e) {
     console.error(e);
     app.innerHTML = authFrame(`<p class="notice">${esc(errText(e))}</p><button class="btn primary block" data-action="retry">Opnieuw proberen</button>`);
     return;
   }
   if (!state.me) return renderNoMember();
-  if (!state.me.is_admin) { location.replace('../'); return; } // dev-versie: alleen admins (de database blijft de echte slotbewaker)
+  if (!state.me.is_admin) { location.replace('../'); return; } // DEV-ONLY: alleen admins (de database blijft de echte slotbewaker)
   if (state.pendingPhoto) {
     const f = state.pendingPhoto; state.pendingPhoto = null;
     await busy(null, async () => { await uploadMyPhoto(f); await loadCore(); });
@@ -320,7 +320,7 @@ const passwordFields = () => `
 function formError(form, msg) {
   const p = form.querySelector('[data-error]');
   p.textContent = msg ?? ''; p.hidden = !msg;
-  if (msg) { // DEV-ONLY: veld schudt en kleurt rood bij een fout
+  if (msg) { // veld schudt en kleurt rood bij een fout
     const login = form.dataset.form === 'login';
     const fields = login ? form.querySelectorAll('[name=username],[name=password]') : [];
     fields.forEach((f) => f.classList.add('invalid'));
@@ -363,12 +363,15 @@ function shell(content, tab, c) {
     ${c.canEdit && tab === 'home' ? quickAdd() : ''}
     <datalist id="spelers">${[...new Set(c.members.map((m) => m.first_name))].map((n) => `<option value="${esc(n)}">`).join('')}</datalist>`;
 }
-// DEV-ONLY: snel toevoegen voor de staf: plus die vloeibaar openbarst (SVG-filter 'goo' staat in index.html); de iconen liggen op een eigen laag zonder filter
+// snel toevoegen voor de staf: plus die vloeibaar openbarst (SVG-filter 'goo' staat in index.html); de iconen liggen op een eigen laag zonder filter
 const quickAdd = () => `<div class="fab" data-fab>
-    <div class="fab-goo" aria-hidden="true"><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span><span class="dot dm"></span></div>
+    <div class="fab-goo" aria-hidden="true"><span class="dot d1"></span><span class="dot d2"></span><span class="dot d3"></span><span class="dot s1"></span><span class="dot s2"></span><span class="dot s3"></span><span class="dot dm"></span></div>
     <button class="fab-i i1" data-action="fine-new" tabindex="-1">${icon('euro')}<span class="fab-l">Boete uitdelen</span></button>
     <button class="fab-i i2" data-action="act-new" tabindex="-1">${icon('calendar')}<span class="fab-l">Activiteit</span></button>
-    <button class="fab-i i3" data-action="match-new" tabindex="-1">${icon('ball')}<span class="fab-l">Wedstrijd</span></button>
+    <button class="fab-i i3" data-action="fab-kantine" aria-expanded="false" tabindex="-1">${icon('beer')}<span class="fab-l">Kantine</span></button>
+    <a class="fab-i fab-s s1" href="#/kratspin" tabindex="-1">${icon('crate')}<span class="fab-sl">Krat-spin</span></a>
+    <a class="fab-i fab-s s2" href="#/toepen" tabindex="-1">${icon('cards')}<span class="fab-sl">Toepen</span></a>
+    <a class="fab-i fab-s s3" href="#/darts" tabindex="-1">${icon('target')}<span class="fab-sl">Darts</span></a>
     <button class="fab-main" data-action="fab-toggle" aria-expanded="false" aria-label="Snel toevoegen">${icon('plus')}</button>
   </div>`;
 const pageHead = (title, kicker = 'Instellingen', back = '#/meer') =>
@@ -388,6 +391,7 @@ function ctx() {
   };
 }
 
+let renderVer = 0;
 function render() {
   if (!state.me || state.me.must_change_password) return;
   if (sheet.open) sheet.close();
@@ -412,13 +416,15 @@ function render() {
   }
   const key = r.join('/');
   const changed = key !== state.lastRoute, first = state.lastRoute == null;
-  const dir = changed && !first ? navDir(state.lastRoute, key) : null; // DEV-ONLY: soort schermwissel
+  const dir = changed && !first ? navDir(state.lastRoute, key) : null; // soort schermwissel
+  const ver = ++renderVer;
   const paint = () => {
-    // DEV-ONLY: een schuifbare tabbalk die blijft staan, behoudt zijn positie (anders schuift hij onder de overgang door)
+    if (ver !== renderVer) return; // een overgang die is ingehaald door een nieuwere tekent niet meer (snel dubbel tikken)
+    // een schuifbare tabbalk die blijft staan, behoudt zijn positie (anders schuift hij onder de overgang door)
     const was = new Map([...document.querySelectorAll('.subnav, .tabs')].map((b) => [b.getAttribute('aria-label'), b.scrollLeft]));
     app.innerHTML = shell(html, tab, c);
     app.classList.toggle('fx-in', first && changed); // gestaffeld inkomen alleen bij het openen van de app
-    // DEV-ONLY: subnavigatie per sectie een eigen naam voor de schermwissel (zelfde sectie: blijft staan, andere sectie: wisselt)
+    // subnavigatie per sectie een eigen naam voor de schermwissel (zelfde sectie: blijft staan, andere sectie: wisselt)
     const sn = app.querySelector('main > .subnav');
     if (sn) sn.style.viewTransitionName = `vt-sn-${(sn.getAttribute('aria-label') ?? '').toLowerCase().replace(/[^a-z]/g, '')}`;
     if (changed) window.scrollTo(0, 0);
@@ -436,7 +442,7 @@ function render() {
   if (dir && FX.canVT()) FX.navigate(dir, paint); else paint();
 }
 
-// DEV-ONLY: tab of subtab = wisselen op hetzelfde niveau (vervagen); dieper = van rechts, terug = van links.
+// tab of subtab = wisselen op hetzelfde niveau (vervagen); dieper = van rechts, terug = van links.
 // Zonder tik (terugknop van de telefoon) beslist de diepte van de route.
 function navDir(prev, key) {
   const hint = state.navHint && Date.now() - state.navHint.t < 1000 ? state.navHint.dir : null;
@@ -483,7 +489,7 @@ async function loadUitleg() {
   const els = [...document.querySelectorAll('[data-uitleg]')];
   if (!els.length) return;
   const { data, error } = await sb.storage.from('uitleg').createSignedUrls(els.map((e) => e.dataset.uitleg), 3600);
-  if (error) { // DEV-ONLY: foutmelding met 'Opnieuw proberen' in plaats van alleen een toast
+  if (error) { // foutmelding met 'Opnieuw proberen' in plaats van alleen een toast
     els.forEach((e) => e.closest('.card')?.replaceChildren(Object.assign(document.createElement('div'), { className: 'errstate', innerHTML: `<b>Kon de video niet laden</b><p class="muted small m0">${esc(errText(error))}</p><button class="btn ghost" data-action="uitleg-retry">Opnieuw proberen</button>` })));
     return;
   }
@@ -806,7 +812,7 @@ const ACTIONS = {
   'react': async (el) => {
     const a = findActivity(el.dataset.id), me = state.me.username, v = el.dataset.v;
     if (!a || a.reacties[me] === v) return;
-    // DEV-ONLY: meteen tonen, daarna opslaan; mislukt = terugdraaien (optimistic update)
+    // meteen tonen, daarna opslaan; mislukt = terugdraaien (optimistic update)
     const prev = a.reacties[me];
     a.reacties[me] = v;
     FX.afterNextRender(() => FX.popIcon(document.querySelector(`[data-action="react"][data-id="${a.id}"][data-v="${v}"] svg`)));
@@ -896,12 +902,13 @@ const ACTIONS = {
   'signup-next': (el) => signupNext(el.form),
   'signup-back': (el) => signupStep(el.form, 1),
   'fab-toggle': (el) => { const fab = el.closest('[data-fab]'), open = !fab.classList.contains('open'); setFab(fab, open); },
+  'fab-kantine': (el) => { const fab = el.closest('[data-fab]'); setFab(fab, true, !fab.classList.contains('sub')); },
   'search-clear': (el) => { const i = el.parentElement.querySelector('input'); FX.dissolveClear(i); i.dispatchEvent(new Event('input', { bubbles: true })); i.focus(); },
   'uitleg-retry': () => render(),
   'act-new': () => openActivitySheet(null),
   // ── Boetepot (spelercoach en coach) ──
   'fine-new': (el) => openFineSheet(el.dataset.key ?? ''),
-  // DEV-ONLY: dezelfde boete nog een keer (Rob 2026-12-13). Eerste tik zet de knop klaar (rood, met bedrag), de tweede deelt uit,
+  // dezelfde boete nog een keer (Rob 2026-12-13). Eerste tik zet de knop klaar (rood, met bedrag), de tweede deelt uit,
   // zodat een per ongeluk aangetikte + geen echte boete wordt.
   'fine-again': async (el) => {
     clearTimeout(fineArm);
@@ -916,7 +923,7 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('fine_add', { p_member: idOfKey(key), p_type: type })); return true; });
     if (ok) { await busy(null, refresh); toast(`Nog een keer ${t?.naam ?? 'dezelfde boete'} voor ${m?.first_name ?? key}`); }
   },
-  // DEV-ONLY: eigen keuzelijst voor een homevak
+  // eigen keuzelijst voor een homevak
   'w-pick': (el) => openWidgetPicker(el),
   'w-choose': (el) => {
     wpop.hidePopover();
@@ -1051,7 +1058,7 @@ const ACTIONS = {
     const tekst = state.dc.tekst.trim();
     if (!tekst) return toast('Zeg of typ eerst wat Don Carlo moet doen.', true);
     dcMicStop();
-    const think = document.createElement('p'); think.className = 'dc-think shimmer'; think.textContent = 'Don Carlo denkt na…'; // DEV-ONLY
+    const think = document.createElement('p'); think.className = 'dc-think shimmer'; think.textContent = 'Don Carlo denkt na…';
     el.closest('.btn-row').after(think);
     const res = await busy(el, () => callFunction('don-carlo', { tekst, context: contextFor(state.demo, localDate()) }));
     think.remove();
@@ -1501,7 +1508,7 @@ async function saveResult(form) {
   if (form.dataset.dc) await dcDone('uitslag_odc', `${w.thuis} – ${w.uit}: ODC ${voor}, tegenstander ${tegen}, ${goals.length} doelpunt${goals.length === 1 ? '' : 'en'}, ${kaarten.length} kaart${kaarten.length === 1 ? '' : 'en'}`,
     async () => must(await (prev ? sb.rpc('set_match_result', prev) : sb.rpc('clear_match_result', { p_wedstrijd: w.id }))));
   sheet.close(); await busy(null, refresh); toast('Uitslag opgeslagen');
-  if (voor > tegen) FX.confetti(btnRect); // DEV-ONLY: feest bij winst
+  if (voor > tegen) FX.confetti(btnRect); // feest bij winst
 }
 
 // Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.
@@ -1566,7 +1573,7 @@ function applyAttendance(rows) {
   }
 }
 
-// DEV-ONLY: meteen tonen (het vak verschijnt zacht), terugdraaien als opslaan mislukt.
+// meteen tonen (het vak verschijnt zacht), terugdraaien als opslaan mislukt.
 async function saveHome(home, slot, msg) {
   const before = state.home;
   state.home = home; render();
@@ -1576,7 +1583,7 @@ async function saveHome(home, slot, msg) {
   state.home = before; render();
 }
 
-// DEV-ONLY: keuzelijst van een homevak. Eén popover in de bovenste laag, buiten #app, zodat een render hem niet weggooit;
+// keuzelijst van een homevak. Eén popover in de bovenste laag, buiten #app, zodat een render hem niet weggooit;
 // tik ernaast, Esc of scrollen sluit hem. Pijltjestoetsen lopen door de opties.
 let wpop, fineArm;
 function openWidgetPicker(btn) {
@@ -1739,7 +1746,7 @@ function onClick(e) {
   ACTIONS[el.dataset.action](el, e);
 }
 
-// DEV-ONLY: controleren als je klaar bent met typen (niet tijdens typen)
+// controleren als je klaar bent met typen (niet tijdens typen)
 const FIELD_CHECK = {
   username: (v) => (USERNAME.test(v.trim().toLowerCase()) ? '' : 'Gebruik 3 tot 20 tekens: kleine letters, cijfers, punt, - of _.'),
   password: (v) => (v.length >= MIN_PASSWORD ? '' : `Minimaal ${MIN_PASSWORD} tekens.`),
@@ -1760,10 +1767,13 @@ function onBlur(e) {
   const chk = FIELD_CHECK[el.name];
   if (chk && el.value && (el.name !== 'username' || kind === 'signup')) fieldError(el, chk(el.value, el.form));
 }
-const setFab = (fab, open) => {
+// Kantine in het plusmenu klapt een tweede rij uit (krat-spin, toepen, darts); dicht = alles dicht.
+const setFab = (fab, open, sub = false) => {
   fab.classList.toggle('open', open);
+  fab.classList.toggle('sub', open && sub);
   fab.querySelector('.fab-main').setAttribute('aria-expanded', String(open));
-  fab.querySelectorAll('.fab-i').forEach((b) => { b.tabIndex = open ? 0 : -1; });
+  fab.querySelector('[data-action="fab-kantine"]').setAttribute('aria-expanded', String(open && sub));
+  fab.querySelectorAll('.fab-i').forEach((b) => { b.tabIndex = open && (sub || !b.classList.contains('fab-s')) ? 0 : -1; });
 };
 const closeFab = () => { const f = document.querySelector('[data-fab].open'); if (f) setFab(f, false); };
 
@@ -1863,7 +1873,7 @@ async function login(form) {
   // gelukt: onAuthStateChange start de app
 }
 
-// DEV-ONLY: aanmelden in twee stappen (account, daarna profiel); Enter in stap 1 gaat naar stap 2
+// aanmelden in twee stappen (account, daarna profiel); Enter in stap 1 gaat naar stap 2
 const signupStep = (form, n) => {
   form.dataset.step = String(n);
   form.querySelector('.step1').inert = n !== 1; form.querySelector('.step2').inert = n !== 2;

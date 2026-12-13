@@ -1077,7 +1077,7 @@ export const WIDGETS = {
 };
 const HUB_ORDER = ['wedstrijden', 'statistieken', 'agenda', 'team', 'kantine', 'polls'];
 
-// Geldige indeling: elk vak een onderwerp dat in dat vak past. DEV-ONLY: hetzelfde onderwerp mag vaker (Rob 2026-12-13);
+// Geldige indeling: elk vak een onderwerp dat in dat vak past. hetzelfde onderwerp mag vaker (Rob 2026-12-13);
 // alleen een vak dat nog leeg of ongeldig is, krijgt een onderwerp dat er nog niet staat.
 export function resolveHome(c, saved) {
   const ok = (k, size) => WIDGETS[k]?.sizes.includes(size) && (!WIDGETS[k].editOnly || c.canEdit);
@@ -1104,7 +1104,7 @@ function widget(c, key, i, home) {
     ${w.hub ? `<a class="w-link" href="#/${href}">` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
 }
 
-// DEV-ONLY: begroeting; de tweede regel komt een fractie later (CSS, alleen bij het openen van de pagina)
+// begroeting; de tweede regel komt een fractie later (CSS, alleen bij het openen van de pagina)
 function begroeting(c) {
   const h = new Date().getHours(), g = h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond', n = upcoming(c)[0];
   return `<div class="greet"><h1 class="line">${g}, ${esc(c.me.first_name)}</h1>${n ? `<p class="line muted m0">${esc(n.titel)} · ${esc(dShort(n.datum))}${n.tijd ? `, ${esc(String(n.tijd).slice(0, 5))}` : ''}</p>` : ''}</div>`;
@@ -1117,7 +1117,7 @@ export function portaal(c) {
     <div class="portal">${home.map((k, i) => widget(c, k, i, home)).join('')}</div>`;
 }
 
-// DEV-ONLY: eigen keuzelijst per vak (Rob 2026-12-13, i.p.v. de kiezer van de telefoon): het pijltje opent een lijst
+// eigen keuzelijst per vak (Rob 2026-12-13, i.p.v. de kiezer van de telefoon): het pijltje opent een lijst
 // in de stijl van de app met alleen de onderwerpen die in dít vak passen, gegroepeerd per hub; het gekozen onderwerp is rood.
 const widgetMenu = (slot) => `<button type="button" class="w-menu" data-action="w-pick" data-slot="${slot}" aria-haspopup="listbox" aria-expanded="false"
     aria-label="Kies de inhoud van ${esc(SLOT_LABEL[slot].toLowerCase())}">${icon('down')}</button>`;

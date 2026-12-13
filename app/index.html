@@ -10,6 +10,9 @@
   <meta name="apple-mobile-web-app-title" content="ODC">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>ODC O23-3</title>
+  <meta property="og:title" content="ODC O23-3">
+  <meta property="og:description" content="Teamapp van ODC O23-3">
+  <meta property="og:image" content="https://vanstekelrob.github.io/odc-app/icons/icon-512.png">
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/favicon.png" type="image/png">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -18,8 +21,9 @@
 </head>
 <body>
   <div id="app" aria-live="polite">
-    <div class="splash"><img src="icons/wapen.png" alt="ODC" width="120"></div>
+    <div class="splash"><img src="icons/wapen.png" alt="ODC" width="120" height="109"></div>
   </div>
+  <svg width="0" height="0" aria-hidden="true" focusable="false"><filter id="goo"><feGaussianBlur in="SourceGraphic" stdDeviation="7" result="b"/><feColorMatrix in="b" mode="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 18 -7"/></filter></svg>
   <div id="toast" role="status" hidden></div>
   <dialog id="sheet"></dialog>
   <noscript>Zet JavaScript aan om de ODC-app te gebruiken.</noscript>

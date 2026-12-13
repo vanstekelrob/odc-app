@@ -656,9 +656,11 @@ function pageBoetepot(c, tab = '') {
     body = `<div class="card hero">${av(c, key, 'lg')}<div><span class="kicker-dark">Boetes</span><b>${esc(nm(c, key))}</b>
         <span class="muted small">${row ? `${euro(row.totaal)} · ${plural(row.aantal, 'boete', 'boetes')} · plek ${row.rank} in de stand` : 'Nog geen boetes'}</span></div></div>
       ${isPlayer ? editBar(c, fineBtn(c, key)) : ''}
-      ${list.length ? `<div class="list">${list.map((b) => `<div class="row static">${icon('euro')}<span class="grow"><span class="name">${esc(b.naam)}</span>
+      ${list.length ? `<div class="list">${list.map((b) => { const t = c.canEdit && isPlayer && c.D.boetelijst.find((x) => x.id === b.type && !x.kaart); /* kaartboetes gaan alleen via een kaart */ return `<div class="row static">${icon('euro')}<span class="grow"><span class="name">${esc(b.naam)}</span>
         <span class="muted small">${esc(dShort(b.datum))} · van ${esc(sn(c, b.door))}${b.wedstrijd ? ` · kaart${(() => { const w = c.D.wedstrijden.find((x) => x.id === b.wedstrijd); return w ? ` tegen ${esc(teamShort(w.tegenstander))}` : ''; })()}` : ''}</span></span><b class="num">${euro2(b.bedrag)}</b>
-        ${c.canEdit ? `<button class="btn ghost sm" data-action="fine-del" data-id="${esc(String(b.id))}" aria-label="Boete ${esc(b.naam)} van ${esc(dShort(b.datum))} verwijderen">${icon('x')}</button>` : ''}</div>`).join('')}</div>` : empty('Geen boetes.', 'euro')}`;
+        ${t ? `<button class="btn ghost sm fine-again" data-action="fine-again" data-key="${esc(key)}" data-type="${esc(t.id)}" aria-label="Nog een keer ${esc(t.naam)} (${esc(euro2(t.bedrag))}) voor ${esc(sn(c, key))}">${icon('plus')}<span class="lbl">${esc(euro2(t.bedrag))} erbij?</span></button>` : ''}
+        ${c.canEdit ? `<button class="btn ghost sm" data-action="fine-del" data-id="${esc(String(b.id))}" aria-label="Boete ${esc(b.naam)} van ${esc(dShort(b.datum))} verwijderen">${icon('x')}</button>` : ''}</div>`; }).join('')}</div>` : empty('Geen boetes.', 'euro')}
+      ${list.length && c.canEdit && isPlayer ? '<p class="muted small">Met + geef je dezelfde boete nog een keer: tik op + en daarna op het bedrag.</p>' : ''}`;
     return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'boetepot', body });
   } else return null;
   return page(c, { sec: 'kantine', active: 'boetepot', title: 'Boetepot', back: 'kantine', body: `${head}${body}` });
@@ -826,7 +828,7 @@ function toepSetup(c) {
         <button class="btn ghost sm" data-action="toep-del" data-i="${i}" aria-label="${esc(n)} weghalen">${icon('x')}</button></li>`).join('')}</ol>`
         : '<p class="muted small m0">Voeg minstens 2 spelers toe, in de volgorde waarin jullie aan tafel zitten.</p>'}
       <form data-form="toep-add" class="toep-add" novalidate><label class="sr-only" for="toep-naam">Naam</label>
-        <input id="toep-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+        <input id="toep-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done" list="spelers">
         <button class="btn primary" type="submit"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>Toevoegen</button></form>
       ${recent.length ? `<p class="muted small m0">Het team: tik om toe te voegen</p><div class="chips">${recent.map((n) => `<button data-action="toep-add" data-naam="${esc(n)}"${namen.length >= T.MAX_SPELERS ? ' disabled' : ''}>${esc(n)}</button>`).join('')}</div>` : ''}
     </div>
@@ -883,7 +885,7 @@ export function toepJoinSheet(c) {
   const p = c.toep.potje, team = [...new Set(kantineLeden(c).map((m) => m.first_name))].filter((n) => !p.spelers.some((s) => s.naam.toLowerCase() === n.toLowerCase())).slice(0, 16);
   return `<div class="sheet-body"><div class="sheet-head"><div class="grow"><h2>Speler toevoegen</h2><div class="muted small">Doet mee vanaf nu en begint op 0.</div></div></div>
     <form data-form="toep-join" class="toep-add" novalidate><label class="sr-only" for="toep-join-naam">Naam</label>
-      <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done">
+      <input id="toep-join-naam" type="text" name="naam" maxlength="20" placeholder="Naam" autocomplete="off" enterkeyhint="done" list="spelers">
       <button class="btn primary" type="submit">Toevoegen</button></form>
     ${team.length ? `<p class="muted small m0">Het team: tik om toe te voegen</p><div class="chips">${team.map((n) => `<button data-action="toep-join" data-naam="${esc(n)}">${esc(n)}</button>`).join('')}</div>` : ''}
     <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
@@ -1075,13 +1077,14 @@ export const WIDGETS = {
 };
 const HUB_ORDER = ['wedstrijden', 'statistieken', 'agenda', 'team', 'kantine', 'polls'];
 
-// Geldige indeling: elk vak een onderwerp dat in dat vak past, geen onderwerp dubbel.
+// Geldige indeling: elk vak een onderwerp dat in dat vak past. hetzelfde onderwerp mag vaker (Rob 2026-12-13);
+// alleen een vak dat nog leeg of ongeldig is, krijgt een onderwerp dat er nog niet staat.
 export function resolveHome(c, saved) {
   const ok = (k, size) => WIDGETS[k]?.sizes.includes(size) && (!WIDGETS[k].editOnly || c.canEdit);
   const out = [];
   SLOTS.forEach((size, i) => {
     const want = saved?.[i];
-    if (want && ok(want, size) && !out.includes(want)) return out.push(want);
+    if (want && ok(want, size)) return out.push(want);
     const fallback = [DEFAULT_HOME[i], ...Object.keys(WIDGETS)].find((k) => ok(k, size) && !out.includes(k) && !saved?.slice(i + 1).includes(k));
     out.push(fallback);
   });
@@ -1096,29 +1099,35 @@ function widget(c, key, i, home) {
       : r;
   const head = size === 'klein' ? '' : `<span class="w-h">${esc(w.title)}</span>`;
   const href = typeof w.href === 'function' ? w.href(c) : w.href ?? w.hub;
-  const pick = widgetMenu(c, i, home);
+  const pick = widgetMenu(i);
   return `<div class="w w-${size}${w.red ? ' red' : ''}">
     ${w.hub ? `<a class="w-link" href="#/${href}">` : '<div class="w-link">'}${head}<div class="w-b">${inner}</div>${w.hub ? '</a>' : '</div>'}${pick}</div>`;
 }
 
+// begroeting; de tweede regel komt een fractie later (CSS, alleen bij het openen van de pagina)
+function begroeting(c) {
+  const h = new Date().getHours(), g = h < 12 ? 'Goedemorgen' : h < 18 ? 'Goedemiddag' : 'Goedenavond', n = upcoming(c)[0];
+  return `<div class="greet"><h1 class="line">${g}, ${esc(c.me.first_name)}</h1>${n ? `<p class="line muted m0">${esc(n.titel)} · ${esc(dShort(n.datum))}${n.tijd ? `, ${esc(String(n.tijd).slice(0, 5))}` : ''}</p>` : ''}</div>`;
+}
+
 export function portaal(c) {
   const home = resolveHome(c, c.home);
-  return `<h1 class="sr-only">Home</h1>
+  return `${begroeting(c)}
     ${needsPositions(c) ? `<a class="pinned" href="#/profiel">${icon('field')}<span class="grow"><b>Kies je posities</b><span class="small">Geef in je profiel je 1e en 2e positie op; daarmee begint de opstelling.</span></span></a>` : ''}
     <div class="portal">${home.map((k, i) => widget(c, k, i, home)).join('')}</div>`;
 }
 
-// Keuzelijst voor één vak, gegroepeerd per hub.
-// Pijltje met keuzelijst per vak (Rob 2026-12-08, i.p.v. "Indeling aanpassen"): een gewone <select>, op de telefoon de eigen kiezer.
-function widgetMenu(c, slot, home) {
-  const size = SLOTS[slot];
+// eigen keuzelijst per vak (Rob 2026-12-13, i.p.v. de kiezer van de telefoon): het pijltje opent een lijst
+// in de stijl van de app met alleen de onderwerpen die in dít vak passen, gegroepeerd per hub; het gekozen onderwerp is rood.
+const widgetMenu = (slot) => `<button type="button" class="w-menu" data-action="w-pick" data-slot="${slot}" aria-haspopup="listbox" aria-expanded="false"
+    aria-label="Kies de inhoud van ${esc(SLOT_LABEL[slot].toLowerCase())}">${icon('down')}</button>`;
+export function widgetChoices(c, slot) {
+  const size = SLOTS[slot], cur = resolveHome(c, c.home)[slot];
   const opts = Object.entries(WIDGETS).filter(([, w]) => w.sizes.includes(size) && (!w.editOnly || c.canEdit));
-  const groups = [...HUB_ORDER, null].map((h) => [h, opts.filter(([, w]) => w.hub === h)]).filter(([, l]) => l.length);
-  return `<label class="w-menu">${icon('down')}<span class="sr-only">Kies de inhoud van ${esc(SLOT_LABEL[slot].toLowerCase())}</span>
-    <select data-change="widget-set" data-slot="${slot}">${groups.map(([h, l]) => `<optgroup label="${esc(h ? SECTIONS[h].title : 'Overig')}">${l.map(([k, w]) => {
-      const cur = home[slot] === k, elsewhere = !cur && home.includes(k);
-      return `<option value="${k}"${cur ? ' selected' : ''}${elsewhere ? ' disabled' : ''}>${esc(w.title)}${elsewhere ? ' (staat al op je homepage)' : ''}</option>`;
-    }).join('')}</optgroup>`).join('')}</select></label>`;
+  const groups = [...HUB_ORDER, null].map((h) => [h ? SECTIONS[h].title : 'Overig', opts.filter(([, w]) => w.hub === h)]).filter(([, l]) => l.length);
+  return `<div class="wpop-h">${esc(SLOT_LABEL[slot])}</div>${groups.map(([t, l]) => `<div role="group" aria-label="${esc(t)}"><div class="wpop-g" aria-hidden="true">${esc(t)}</div>
+    ${l.map(([k, w]) => `<button type="button" role="option" class="wpop-o" aria-selected="${k === cur}" data-action="w-choose" data-slot="${slot}" data-k="${k}">
+      <span class="grow"><b>${esc(w.title)}</b><span class="small">${esc(w.desc)}</span></span>${k === cur ? icon('check') : ''}</button>`).join('')}</div>`).join('')}`;
 }
 
 // ═════════ MEER (alle secties, zoals het zijmenu van FM) ═════════

@@ -715,7 +715,7 @@ button.ks-krat:focus-visible { outline: 3px solid var(--red); outline-offset: 4p
 /* dev-versie: herkenbaar naast de live app */
 .devtag { position: absolute; left: 16px; top: 100%; z-index: 11; padding: 1px 8px 2px; border-radius: 0 0 8px 8px; background: #E11D48; color: #fff; font-size: .6875rem; font-weight: 700; letter-spacing: .06em; }
 
-/* ═════════ DEV: tips uit de "Animatie- en UI-referentie" (alleen in de dev-versie) ═════════ */
+/* ═════════ Animatie en UI: tips uit de "Animatie- en UI-referentie" (getest in de dev-versie, live 2026-12-13) ═════════ */
 :root {
   --ease: cubic-bezier(0.32, 0.72, 0, 1);       /* één eigen curve voor de hele app (f13) */
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);   /* in- en uitgaan (f10) */
@@ -846,6 +846,24 @@ details[open]::details-content { height: auto; }
 .fab.open .d2, .fab.open .i2 { translate: 0 -120px; }
 .fab.open .d3, .fab.open .i3 { translate: 0 -176px; }
 .fab.open .fab-main svg { rotate: 45deg; }
+.fab::before { content: ""; position: fixed; inset: 0; background: rgba(255, 255, 255, .78); opacity: 0; pointer-events: none; }
+.fab.open::before { opacity: 1; pointer-events: auto; }   /* waas achter het open menu; tikken erop sluit het */
+/* Kantine-rij: drie bolletjes links van Kantine, label erboven; de andere labels gaan weg zodat niets overlapt */
+.fab-s { text-decoration: none; }
+.fab-sl { position: absolute; bottom: calc(100% + 4px); left: 50%; translate: -50% 0; white-space: nowrap; background: var(--text); color: #fff;
+  padding: 3px 7px; border-radius: 8px; font-size: .75rem; font-weight: 600; opacity: 0; scale: .9; transform-origin: center bottom; }
+.fab .dot.s1, .fab .dot.s2, .fab .dot.s3 { width: 44px; height: 44px; left: 6px; top: 6px; }
+.fab-s { width: 44px; height: 44px; left: 6px; top: 6px; }
+.fab.open .dot.s1, .fab.open .dot.s2, .fab.open .dot.s3, .fab.open .fab-s { translate: 0 -176px; }
+.fab.sub .dot.s1, .fab.sub .s1 { translate: -70px -176px; }
+.fab.sub .dot.s2, .fab.sub .s2 { translate: -142px -176px; }
+.fab.sub .dot.s3, .fab.sub .s3 { translate: -214px -176px; }
+.fab.open:not(.sub) .fab-s { opacity: 0; pointer-events: none; }
+.fab.sub .fab-sl { opacity: 1; scale: 1; }
+.fab.sub .fab-l { opacity: 0; scale: .9; }
+.fab.sub .i3 { background: color-mix(in oklch, var(--red) 85%, #000); }
+.fab .dot.s1, .fab .dot.s2, .fab .dot.s3 { opacity: 0; }
+.fab.sub .dot.s1, .fab.sub .dot.s2, .fab.sub .dot.s3 { opacity: 1; }
 
 /* Eigen keuzelijst voor een homevak (Rob 2026-12-13): stijl van de app, gekozen onderwerp rood */
 .w-menu { border: 0; background: none; padding: 0; font: inherit; }
@@ -924,8 +942,10 @@ details[open]::details-content { height: auto; }
   .avatars .avatar { transition: margin-left .5s var(--spring), translate .25s var(--ease); }
   .w-b, .panel .more svg, .secrow > svg:last-child { transition: translate .25s var(--ease); }
   .fab .dot, .fab-i { transition: translate .5s var(--spring), opacity .2s; }
-  .fab-l { transition: opacity .2s .08s, scale .3s var(--spring) .08s; }
+  .fab-l, .fab-sl { transition: opacity .2s .08s, scale .3s var(--spring) .08s; }
+  .fab.sub .fab-l { transition-delay: 0s; }
   .fab-main svg { transition: rotate .3s var(--ease); }
+  .fab::before { transition: opacity .2s ease-out; }
   /* Don Carlo-knop: zachte gloed langs de rand (a15) */
   .top .dc-btn::before { content: ""; position: absolute; top: -3px; left: 50%; translate: -50% 0; width: 50px; height: 50px; border-radius: 50%; z-index: -1;
     background: conic-gradient(from var(--fx-a), #6CF, #9F9, #F9C, #C9F, #6CF); filter: blur(7px); opacity: .75; animation: fx-spin 3s linear infinite; }

@@ -9,4 +9,8 @@ for (const f of readdirSync(dir).filter((f) => f.endsWith('.js'))) {
 }
 assert.match(readFileSync(new URL('../app/index.html', import.meta.url), 'utf8'), /style-src 'self'/, 'CSP staat in index.html');
 assert.match(readFileSync(new URL('../app/dev/index.html', import.meta.url), 'utf8'), /style-src 'self'/, 'CSP staat in dev/index.html');
+// Dev-versie: wat met DEV-ONLY gemarkeerd is (admin-slot, DEV-label, geen service worker) mag nooit in de live app staan
+const live = readFileSync(new URL('../app/app.js', import.meta.url), 'utf8');
+assert.ok(!/DEV-ONLY|devtag|location\.replace\('\.\.\/'\)/.test(live), 'live app.js bevat dev-code');
+assert.ok(live.includes("serviceWorker.register('sw.js')"), 'live app.js registreert de service worker');
 console.log('csp.test: alles goed');
