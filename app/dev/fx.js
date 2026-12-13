@@ -127,7 +127,7 @@ export function sheetSwipe(sheet) {
   sheet.addEventListener('pointerdown', (e) => {
     if (e.button > 0 || !e.target.closest('.sheet-head')) return;
     s = { y: e.clientY, t: performance.now(), id: e.pointerId, dy: 0, v: 0, last: e.clientY, lastT: performance.now() };
-    sheet.setPointerCapture?.(e.pointerId);
+    try { sheet.setPointerCapture(e.pointerId); } catch { /* geen actieve aanwijzer (bv. test): zonder vastpakken werkt het ook */ }
   });
   sheet.addEventListener('pointermove', (e) => {
     if (!s || e.pointerId !== s.id) return;
