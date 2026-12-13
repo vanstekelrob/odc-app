@@ -394,6 +394,7 @@ function viewMenu(c) {
       ${rowLink('#/beheer/teamcode', 'key', 'Teamcode')}
       ${rowLink('#/beheer/logboek', 'log', 'Logboek')}
       ${rowLink('#/beheer/seizoen', 'refresh', 'Nieuw seizoen')}
+      <a class="row" href="dev/">${icon('gear')}<span class="grow">Dev-versie</span>${icon('chevron')}</a>
     </div>` : '';
   return meer(c, `
     <h2 class="list-title">Uitleg</h2><div class="list">
