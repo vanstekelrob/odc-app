@@ -5,7 +5,8 @@
 -- aftrap van de helft; wie dan nog niets koos (bijvoorbeeld een nieuw lid), mag later nog kiezen: dat telt vanaf de
 -- eerstvolgende aftrap. Is de helft begonnen, dan ligt een gemaakte keuze vast tot de volgende helft.
 -- Zichtbaarheid (RLS): een uitslagvoorspelling is voor de aftrap alleen voor jezelf zichtbaar, daarna voor iedereen;
--- een topscorerkeuze voor de start van de helft alleen voor jezelf, daarna voor iedereen.
+-- een topscorerkeuze voor de start van de helft alleen voor jezelf, daarna voor iedereen. Heeft een wedstrijd een uitslag, dan zijn
+-- de voorspellingen ervan altijd zichtbaar (ook als de aftraptijd daarna is leeggemaakt).
 -- Punten en klassement rekent de app (stats.js); hier staan alleen de keuzes.
 -- Nieuw seizoen: season_reset verwijdert de wedstrijden (de voorspellingen gaan mee, cascade) en leegt de topscorers.
 
@@ -25,9 +26,10 @@ create index if not exists odc_voorspellingen_wedstrijd_idx on odc_voorspellinge
 create table if not exists odc_topscorers (
   member_id   uuid not null references members(id) on delete cascade,
   helft       smallint not null check (helft in (1, 2)),
-  top1        uuid not null references members(id) on delete cascade,
-  top2        uuid not null references members(id) on delete cascade,
-  top3        uuid not null references members(id) on delete cascade,
+  -- een definitief verwijderd lid laat een lege plek achter (geen punten meer), de rest van de keuze blijft staan
+  top1        uuid references members(id) on delete set null,
+  top2        uuid references members(id) on delete set null,
+  top3        uuid references members(id) on delete set null,
   gekozen_op  timestamptz not null default now(),
   primary key (member_id, helft),
   check (top1 <> top2 and top1 <> top3 and top2 <> top3)
@@ -36,14 +38,14 @@ create table if not exists odc_topscorers (
 -- Aftrap van een wedstrijd als tijdstip; leeg als de aftraptijd (nog) niet bekend is of de wedstrijd niet bestaat.
 create or replace function odc_aftrap(p_wedstrijd text) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
-  select (datum + tijd) at time zone 'Europe/Amsterdam' from matches where id = p_wedstrijd and tijd is not null
+  select (datum + tijd) at time zone 'Europe/Amsterdam' from matches where id = p_wedstrijd and tijd is not null and is_member()
 $$;
 -- Start van seizoenshelft 1 of 2 (zonder aftraptijd: middernacht van die dag); leeg als die helft nog niet op het programma staat.
 -- Helft 1: de eerste niet-afgelaste wedstrijd. Helft 2: de eerste wedstrijd tegen een tegenstander die al eerder op het programma stond.
 create or replace function odc_helft_start(p_helft int) returns timestamptz
 language sql stable security definer set search_path = public, pg_temp as $$
   with m as (select lower(btrim(tegenstander)) t, (datum + coalesce(tijd, time '00:00')) at time zone 'Europe/Amsterdam' s
-             from matches where not afgelast)
+             from matches where not afgelast and is_member())
   select case p_helft when 1 then (select min(s) from m)
     when 2 then (select min(s) from m where exists (select 1 from m e where e.t = m.t and e.s < m.s)) end
 $$;
@@ -56,7 +58,8 @@ grant execute on function odc_helft_start(int) to authenticated;
 alter table odc_voorspellingen enable row level security;
 drop policy if exists odc_voorspellingen_read on odc_voorspellingen;
 create policy odc_voorspellingen_read on odc_voorspellingen for select to authenticated
-  using (is_member() and (member_id = my_member_id() or coalesce(now() >= odc_aftrap(wedstrijd_id), false)));
+  using (is_member() and (member_id = my_member_id() or coalesce(now() >= odc_aftrap(wedstrijd_id), false)
+    or exists (select 1 from match_results r where r.wedstrijd_id = odc_voorspellingen.wedstrijd_id)));
 revoke all on odc_voorspellingen from anon, authenticated;
 grant select on odc_voorspellingen to authenticated;
 grant all on odc_voorspellingen to service_role;

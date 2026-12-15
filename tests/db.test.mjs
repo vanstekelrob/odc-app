@@ -650,6 +650,13 @@ await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mD, linie: 'A' }]), /al
 await fails(spZet(B, 'w1', [{ soort: 'assist', speler: mA, linie: 'M', doel_nr: 2 }]), /hoort bij een doelpunt/);
 await fails(spZet(B, 'w1', [{ soort: 'kaart', speler: mA, kleur: 'geel' }, { soort: 'assist', speler: mC, linie: 'M', doel_nr: 1 }]), /hoort bij een doelpunt/); // nr 1 is een kaart
 await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'A' }, { soort: 'assist', speler: mA, linie: 'A', doel_nr: 1 }]), /niet dezelfde/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'A' }, { soort: 'assist', speler: mC, linie: 'M', doel_nr: 1 }, { soort: 'assist', speler: mB, linie: 'M', doel_nr: 1 }]), /hoogstens één assist/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'A', helft: 1 }, { soort: 'assist', speler: mC, linie: 'M', helft: 2, doel_nr: 1 }]), /dezelfde helft/);
+// wie later gearchiveerd is (of een andere rol kreeg), kan in een wedstrijd waarin hij scoorde, assisteerde of een kaart kreeg nog in de lijst
+await db.query(`update members set archived_at = now() where id = $1`, [mC]);
+await spZet(B, 'w1', [{ soort: 'kaart', speler: mC, kleur: 'geel' }]);
+await db.query(`update members set archived_at = null where id = $1`, [mC]);
+await user(B, `select clear_spel_correctie('w1')`);
 await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA }]), /linie in/);
 await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'X' }]), /ongeldige linie/);
 await fails(spZet(B, 'w1', [{ soort: 'kaart', speler: mA, kleur: 'geel', linie: 'A' }]), /geen linie/);
@@ -675,7 +682,7 @@ assert.equal((await db.query(`select (select count(*) from spel_correcties) + (s
 await user(B, `select set_match_result('w1', 0, 3, '[]')`);
 await spZet(B, 'w2', [{ soort: 'kaart', speler: mA, kleur: 'rood' }]); // blijft staan tot het nieuwe seizoen
 assert.deepEqual((await db.query(`select action from audit_log where action like 'spel_correctie%' order by id`)).rows.map((r) => r.action),
-  ['spel_correctie', 'spel_correctie', 'spel_correctie_weg', 'spel_correctie', 'spel_correctie'], 'logboek');
+  ['spel_correctie', 'spel_correctie_weg', 'spel_correctie', 'spel_correctie', 'spel_correctie_weg', 'spel_correctie', 'spel_correctie'], 'logboek');
 assert.equal((await user(X, `select * from spel_acties`)).length, 0, 'geen teamlid ziet niets');
 
 // ── ODCorito: uitslag en ruststand voorspellen tot de aftrap; voor de aftrap alleen je eigen voorspelling zichtbaar (Rob 2026-12-15) ──
@@ -710,11 +717,18 @@ await db.query(`update matches set datum = current_date + 2 where id = 'o1'`);
 assert.equal((await user(C, `select count(*)::int n from odc_voorspellingen`))[0].n, 1, 'weer voor de aftrap: alleen je eigen');
 await user(C, `select clear_odc_voorspelling('o1')`);
 await fails(user(C, `select clear_odc_voorspelling('o1')`), /niets voorspeld/);
+// aftraptijd na het voorspellen leeggemaakt: verborgen, maar met een uitslag toch voor iedereen zichtbaar
+await db.query(`update matches set tijd = null where id = 'o1'`);
+assert.equal((await user(C, `select count(*)::int n from odc_voorspellingen where wedstrijd_id = 'o1'`))[0].n, 0, 'zonder aftraptijd: niet zichtbaar');
+await db.query(`insert into match_results (wedstrijd_id, voor, tegen) values ('o1', 1, 0)`);
+assert.equal((await user(C, `select count(*)::int n from odc_voorspellingen where wedstrijd_id = 'o1'`))[0].n, 2, 'met een uitslag: zichtbaar');
+assert.equal((await user(X, `select count(*)::int n from odc_voorspellingen`))[0].n, 0, 'geen teamlid ziet niets');
 // aftrap in Amsterdamse tijd: zomertijd, wintertijd en net na middernacht
 await db.query(`insert into matches (id, datum, tijd, tegenstander, thuis) values ('o5', '2027-03-28', '14:30', 'Team H', true), ('o6', '2027-01-10', '00:15', 'Team H', true)`);
-assert.equal((await db.query(`select odc_aftrap('o5') = timestamptz '2027-03-28 12:30Z' ok`)).rows[0].ok, true, 'zomertijd (CEST)');
-assert.equal((await db.query(`select odc_aftrap('o6') = timestamptz '2027-01-09 23:15Z' ok`)).rows[0].ok, true, 'wintertijd (CET), net na middernacht');
-assert.equal((await db.query(`select odc_aftrap('o4') is null and odc_aftrap('o77') is null ok`)).rows[0].ok, true, 'zonder aftraptijd of wedstrijd: leeg');
+assert.equal((await user(C, `select odc_aftrap('o5') = timestamptz '2027-03-28 12:30Z' ok`))[0].ok, true, 'zomertijd (CEST)');
+assert.equal((await user(C, `select odc_aftrap('o6') = timestamptz '2027-01-09 23:15Z' ok`))[0].ok, true, 'wintertijd (CET), net na middernacht');
+assert.equal((await user(C, `select odc_aftrap('o4') is null and odc_aftrap('o77') is null ok`))[0].ok, true, 'zonder aftraptijd of wedstrijd: leeg');
+assert.equal((await user(X, `select odc_aftrap('o5') is null and odc_helft_start(1) is null ok`))[0].ok, true, 'geen teamlid: geen aftraptijden');
 await db.query(`delete from matches where id in ('o1', 'o2', 'o3', 'o4', 'o5', 'o6')`);
 assert.equal((await db.query(`select count(*)::int n from odc_voorspellingen where wedstrijd_id like 'o%'`)).rows[0].n, 0, 'wedstrijd weg: voorspellingen weg');
 await vs(C, 'w8', 2, 0, 1, 0); // blijft staan tot het nieuwe seizoen
@@ -730,7 +744,7 @@ await fails(ts(C, top3), /geen wedstrijd meer/);
 // t3 is de eerste wedstrijd tegen een tegenstander die al op het programma stond (hoofdletters tellen niet): daar begint helft 2
 await db.query(`insert into matches (id, datum, tijd, tegenstander, thuis) values ('t1', current_date + 2, '14:30', 'Team P', true),
   ('t2', current_date + 9, '14:30', 'Team Q', false), ('t3', current_date + 16, '14:30', 'team p', false), ('t4', current_date + 23, null, 'Team Q', true)`);
-assert.equal((await db.query(`select odc_helft_start(1) = odc_aftrap('t1') and odc_helft_start(2) = odc_aftrap('t3') ok`)).rows[0].ok, true, 'start helft 1 en 2');
+assert.equal((await user(C, `select odc_helft_start(1) = odc_aftrap('t1') and odc_helft_start(2) = odc_aftrap('t3') ok`))[0].ok, true, 'start helft 1 en 2');
 assert.equal(await ts(C, top3), 1);
 assert.equal(await ts(C, [mC, mA, mB]), 1, 'voor de start: wijzigen mag');
 assert.equal(await ts(D, top3), 1, 'de coach doet mee');
@@ -751,7 +765,7 @@ assert.equal(await zicht(E, 1), 2, 'na de start: iedereen ziet alles');
 assert.equal(await zicht(X, 1), 0, 'geen teamlid ziet niets');
 await fails(ts(C, top3), /liggen vast tot de 2e seizoenshelft/);
 assert.equal(await ts(E, top3), 1, 'te laat: nog één keer kiezen');
-assert.equal((await db.query(`select gekozen_op > odc_aftrap('t1') ok from odc_topscorers where member_id = $1`, [mE])).rows[0].ok, true, 'gekozen na de eerste aftrap');
+assert.equal((await user(E, `select gekozen_op > odc_aftrap('t1') ok from odc_topscorers where member_id = $1`, [mE]))[0].ok, true, 'gekozen na de eerste aftrap');
 await fails(ts(E, [mC, mB, mA]), /liggen vast/);
 // alle wedstrijden van helft 1 begonnen: de keuze geldt voor helft 2, voor de start daarvan alleen zichtbaar voor jezelf
 await db.query(`update matches set datum = current_date - 1, tijd = '16:00' where id = 't2'`);
@@ -761,7 +775,7 @@ assert.equal(await zicht(D, 2), 0, 'helft 2: voor de start niet zichtbaar voor a
 assert.equal(await zicht(D, 1), 3, 'helft 1 blijft zichtbaar');
 // een afgelaste wedstrijd telt niet: zonder t3 begint helft 2 bij t4 (zonder aftraptijd: middernacht)
 await db.query(`update matches set afgelast = true where id = 't3'`);
-assert.equal((await db.query(`select odc_helft_start(2) = ((current_date + 23) + time '00:00') at time zone 'Europe/Amsterdam' ok`)).rows[0].ok, true, 'afgelast telt niet; zonder tijd middernacht');
+assert.equal((await user(C, `select odc_helft_start(2) = ((current_date + 23) + time '00:00') at time zone 'Europe/Amsterdam' ok`))[0].ok, true, 'afgelast telt niet; zonder tijd middernacht');
 await db.query(`update matches set afgelast = false where id = 't3'`);
 await db.query(`update matches set datum = current_date - 1, tijd = '18:00' where id = 't3'`);
 assert.equal(await zicht(D, 2), 1, 'helft 2 begonnen: zichtbaar');

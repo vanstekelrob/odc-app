@@ -1567,8 +1567,8 @@ function openResultSheet(w, pre = null) {
 function eindstand(form) {
   const w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id);
   const som = (n) => [...form.querySelectorAll(`[name=${n}]`)].reduce((s, i) => (s == null || i.value === '' ? null : s + (Number(i.value) || 0)), 0);
-  const voor = som('voor_h') + form.querySelectorAll('[data-kies] [data-los="goal"]').length, tegen = som('tegen_h');
-  form.querySelector('[data-eind]').innerHTML = `Eindstand: <b class="num">ODC ${voor} – ${tegen ?? '?'}</b> ${esc(tegenKort(w))}`;
+  const v = som('voor_h'), voor = v == null ? null : v + form.querySelectorAll('[data-kies] [data-los="goal"]').length, tegen = som('tegen_h');
+  form.querySelector('[data-eind]').innerHTML = `Eindstand: <b class="num">ODC ${voor ?? '?'} – ${tegen ?? '?'}</b> ${esc(tegenKort(w))}`;
 }
 // Mobiel: tab wisselen. Breed: beide panelen staan er altijd.
 function showHelft(form, h) {
@@ -1775,9 +1775,15 @@ const SPEL_ACTIONS = {
     const id = state.spel.id;
     const ok = await busy(el, async () => { must(await sb.rpc('clear_spel_correctie', { p_wedstrijd: id })); return true; });
     if (!ok) return;
-    state.spel = null; sheet.close(); await busy(null, refresh); toast('Terug naar de gewone registratie');
+    spelKlaar(); await busy(null, refresh); toast('Terug naar de gewone registratie');
   },
 };
+// Klaar met de lijst: terug naar het uitslagformulier als je daarvandaan kwam (met wat daar nog niet was opgeslagen), anders sluiten.
+function spelKlaar() {
+  const s = state.spel;
+  state.spel = null;
+  if (s?.terug) { sheet.replaceChildren(...s.terug); sheet.scrollTop = s.terugTop; } else sheet.close();
+}
 Object.assign(ACTIONS, SPEL_ACTIONS, {
   'odc-clear': async (el) => {
     if (!confirm('Je voorspelling voor deze wedstrijd verwijderen?')) return;
@@ -1815,13 +1821,17 @@ async function saveSpel(form) {
   if (rows.some((r) => r.soort !== 'kaart' && !r.linie)) return formError(form, 'Vul bij elk doelpunt en elke assist de linie in (rood: linie ontbreekt).');
   if (rows.some((r) => r.soort === 'assist' && !r.doel)) return formError(form, 'Kies bij elke assist bij welk doelpunt hij hoort.');
   if (rows.some((r) => r.soort === 'assist' && rows.find((d) => d.rid === r.doel)?.speler === r.speler)) return formError(form, 'Scorer en assist kunnen niet dezelfde zijn.');
+  const doelen = rows.filter((r) => r.soort === 'assist' && r.doel !== 'gast').map((r) => r.doel);
+  if (new Set(doelen).size !== doelen.length) return formError(form, 'Een doelpunt heeft hoogstens één assist.');
+  if (rows.some((r) => { const d = r.soort === 'assist' && rows.find((x) => x.rid === r.doel); return d && r.helft && d.helft && r.helft !== d.helft; })) return formError(form, 'Een assist valt in dezelfde helft als het doelpunt.');
   formError(form);
   const nr = new Map(rows.map((r, i) => [r.rid, i + 1]));
-  const p = rows.map((r) => ({ soort: r.soort, speler: idOfKey(r.speler), linie: r.soort === 'kaart' ? null : r.linie, helft: r.helft,
+  const idVan = (k) => idOfKey(k) ?? state.members.find((m) => keyOfMember(m) === k)?.id ?? null;
+  const p = rows.map((r) => ({ soort: r.soort, speler: idVan(r.speler), linie: r.soort === 'kaart' ? null : r.linie, helft: r.helft,
     doel_nr: r.soort === 'assist' && r.doel !== 'gast' ? nr.get(r.doel) : null, kleur: r.soort === 'kaart' ? r.kleur : null }));
   const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('set_spel_correctie', { p_wedstrijd: s.id, p_acties: p })); return true; });
   if (!ok) return;
-  state.spel = null; sheet.close(); await busy(null, refresh); toast('Fantasy en ODCorito opgeslagen');
+  spelKlaar(); await busy(null, refresh); toast('Fantasy en ODCorito opgeslagen');
 }
 
 // Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.

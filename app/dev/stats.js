@@ -301,15 +301,16 @@ export function uitkomstPunten(v, w, tabel) {
 }
 // Elk doelpunt van een gekozen topscorer, naar de linie van dat doelpunt (spelActies); onbekende linie = 0. Geen maximum.
 export const topPunten = (w, periodes, top) => spelActies(w, periodes)
-  .filter((a) => a.soort === 'doelpunt' && top.includes(a.speler)).reduce((n, a) => n + (ODC_TOP[a.linie] ?? 0), 0);
+  .filter((a) => a.soort === 'doelpunt' && a.speler && top.includes(a.speler)).reduce((n, a) => n + (ODC_TOP[a.linie] ?? 0), 0);
 
 // Seizoenshelften (Rob 2026-12-15): de 2e helft begint bij de eerste wedstrijd tegen een tegenstander die ODC dit seizoen
 // al trof; afgelaste wedstrijden tellen niet. Begin = aftrap (zonder aftraptijd: middernacht), zoals odc_helft_start in de database.
 export const odcStart = (w) => new Date(`${w.datum}T${w.tijd ?? '00:00'}`).getTime();
 export function odcHelftStart(D, h) {
-  const ws = D.wedstrijden.filter((w) => !w.afgelast).sort((a, b) => odcStart(a) - odcStart(b)), gehad = new Set();
+  const ws = D.wedstrijden.filter((w) => !w.afgelast).sort((a, b) => odcStart(a) - odcStart(b)), gehad = new Map();
   if (h === 1) return ws.length ? odcStart(ws[0]) : null;
-  for (const w of ws) { const t = w.tegenstander.trim().toLowerCase(); if (gehad.has(t)) return odcStart(w); gehad.add(t); }
+  // net als de database: pas een láter begin tegen dezelfde tegenstander is een terugwedstrijd
+  for (const w of ws) { const t = w.tegenstander.trim().toLowerCase(); if (gehad.has(t) && gehad.get(t) < odcStart(w)) return odcStart(w); if (!gehad.has(t)) gehad.set(t, odcStart(w)); }
   return null;
 }
 export const odcHelftVan = (D, w, h2 = odcHelftStart(D, 2)) => (h2 != null && odcStart(w) >= h2 ? 2 : 1);

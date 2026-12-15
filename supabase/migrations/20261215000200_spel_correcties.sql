@@ -51,7 +51,12 @@ begin
     exception when invalid_text_representation or numeric_value_out_of_range then raise exception 'ongeldige regel';
     end;
     if s is null or s not in ('doelpunt', 'assist', 'kaart') then raise exception 'kies bij elke regel doelpunt, assist of kaart'; end if;
-    if m is null or not exists (select 1 from members where id = m and archived_at is null and role in ('speler', 'spelercoach')) then
+    -- actieve spelers en spelercoaches; en wie in deze wedstrijd scoorde, assisteerde of een kaart kreeg, ook als die
+    -- later gearchiveerd is of een andere rol kreeg (anders kan de staf een oude wedstrijd niet meer corrigeren)
+    if m is null or not exists (select 1 from members mm where mm.id = m and mm.role <> 'gast' and (
+         (mm.archived_at is null and mm.role in ('speler', 'spelercoach'))
+         or exists (select 1 from match_goals g where g.wedstrijd_id = p_wedstrijd and m in (g.door, g.assist))
+         or exists (select 1 from match_cards c where c.wedstrijd_id = p_wedstrijd and c.member_id = m))) then
       raise exception 'alleen spelers en spelercoaches doen mee aan Fantasy en ODCorito';
     end if;
     if l is not null and l not in ('K', 'V', 'M', 'A') then raise exception 'ongeldige linie'; end if;
@@ -69,6 +74,13 @@ begin
       end if;
       if s = 'assist' and dn is not null and (p_acties -> (dn - 1) ->> 'speler') = m::text then
         raise exception 'scorer en assist kunnen niet dezelfde zijn';
+      end if;
+      if s = 'assist' and dn is not null and exists (select 1 from spel_acties where wedstrijd_id = p_wedstrijd and soort = 'assist' and doel_nr = dn) then
+        raise exception 'een doelpunt heeft hoogstens één assist';
+      end if;
+      if s = 'assist' and dn is not null and h is not null and (p_acties -> (dn - 1) ->> 'helft') is not null
+         and (p_acties -> (dn - 1) ->> 'helft') <> h::text then
+        raise exception 'een assist valt in dezelfde helft als het doelpunt';
       end if;
     end if;
     insert into spel_acties (wedstrijd_id, nr, soort, member_id, linie, helft, doel_nr, kleur) values (p_wedstrijd, i, s, m, l, h, dn, k);

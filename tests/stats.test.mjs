@@ -234,6 +234,8 @@ console.log('stats.test spelActies (dev): alles goed');
   assert.equal(SD.odcHelftStart(Dp, 2), SD.odcStart(prog[3]), 'helft 2: eerste terugwedstrijd (r2 is afgelast, dus r5 telt niet als terugwedstrijd)');
   assert.deepEqual(prog.map((w) => SD.odcHelftVan(Dp, w)), [1, 1, 1, 2, 2, 2]);
   assert.equal(SD.odcHelftStart({ wedstrijden: prog.slice(0, 3) }, 2), null, 'nog geen terugwedstrijd op het programma');
+  assert.equal(SD.odcHelftStart({ wedstrijden: [M('a', '2027-09-04', '14:30', 'Team P'), M('b', '2027-09-04', '14:30', 'team p')] }, 2), null, 'zelfde begin is geen terugwedstrijd (zoals de database)');
+  assert.equal(SD.topPunten(W({ spel: { acties: [{ soort: 'doelpunt', speler: null, linie: 'V' }] } }), P, [null, 'x', 'y']), 0, 'lege plek (verwijderd lid) scoort niet');
   assert.equal(SD.odcStart(prog[2]), new Date('2027-09-18T00:00').getTime(), 'zonder aftraptijd: middernacht');
   assert.equal(SD.odcHelftNu(Dp, new Date('2027-09-01T12:00').getTime()), 1);
   assert.equal(SD.odcHelftNu(Dp, new Date('2027-09-18T12:00').getTime()), 2, 'na de laatste wedstrijd van helft 1: kiezen voor helft 2');
