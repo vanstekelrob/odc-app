@@ -6,7 +6,7 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
-import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
+import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, luPer, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
 import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
@@ -1545,7 +1545,7 @@ async function saveResult(form) {
 
 // Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.
 function luMove(luKey, van, naar) {
-  const per = Number(state.ui.per ?? 0), d = structuredClone(lineupDraft(ctx(), luKey));
+  const per = luPer(ctx()), d = structuredClone(lineupDraft(ctx(), luKey));
   d[per] = moveInLineup(periodAt(d, per), van, naar);
   state.luDraft[luKey] = d; state.luSel = null; render();
 }

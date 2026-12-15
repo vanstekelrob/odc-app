@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { DEMO as D } from './voorbeelddata.js';
 import * as S from '../app/stats.js';
+import * as SD from '../app/dev/stats.js'; // dev-versie: wedstrijdregistratie in helften en ODCorito (2026-12-15)
 
 const r = S.record(D);
 assert.deepEqual([r.g, r.w, r.gl, r.v, r.dv, r.dt, r.p], [13, 7, 2, 4, 49, 30, 23], 'seizoen = stand voetbal.nl');
@@ -121,3 +122,17 @@ console.log('stats.test zetten: alles goed');
   assert.ok(rows.every((r, i) => i === 0 || rows[i - 1].n > r.n || (rows[i - 1].n === r.n && rows[i - 1].rood >= r.rood)), 'volgorde');
 }
 console.log('stats.test correcties: alles goed');
+
+// ── Dev-versie: wisselbeurten van 30 minuten, Wissel 3 vervalt (Rob 2026-12-15) ──
+{
+  assert.equal(SD.PERIODE_MIN.length, 3, 'drie wisselbeurten: Begin, Wissel 1, Wissel 2');
+  SD.PERIODE_MIN.forEach(([a, b], i) => {
+    assert.equal(b - a, SD.WISSEL_MIN, 'een wisselbeurt duurt 30 minuten');
+    assert.equal(a, i ? SD.PERIODE_MIN[i - 1][1] : 0, 'blokken sluiten op elkaar aan');
+  });
+  assert.equal(SD.PERIODE_MIN.at(-1)[1], SD.MATCH_MIN, 'samen de hele wedstrijd');
+  const rust = SD.MATCH_MIN / 2;
+  for (const h of [1, 2]) assert.deepEqual(SD.PERIODES_IN_HELFT[h],
+    SD.PERIODE_MIN.map(([a, b], i) => ((h === 1 ? a < rust : b > rust) ? i : null)).filter((i) => i !== null), `wisselbeurten in helft ${h}`);
+}
+console.log('stats.test wisselbeurten (dev): alles goed');

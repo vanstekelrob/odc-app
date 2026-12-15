@@ -273,6 +273,14 @@ await fails(user(C, `select check_gasten('{}')`), /permission denied/);
 await db.query(`update members set role = 'coach' where id = $1`, [mA]);
 await fails(user(B, `select save_lineup_concept('w9', $1, '{}')`, [per0]), /alleen spelers/);
 await db.query(`update members set role = 'speler' where id = $1`, [mA]);
+// Wissel 3 vervalt (Rob 2026-12-15): de 4e plek moet leeg zijn; de migratie maakt bestaande opstellingen daar leeg
+await fails(user(B, `select save_lineup_concept('w9', $1, '{}')`, [JSON.stringify([{ K: mB }, null, null, { K: mC }])]), /wissel 3 bestaat niet meer/);
+await fails(user(B, `select publish_lineup('w9', $1, '{}')`, [JSON.stringify([{ K: mB }, { K: mB }, { K: mC }, { K: mC }])]), /wissel 3 bestaat niet meer/);
+await fails(user(C, `select save_my_lineup($1, '{}')`, [JSON.stringify([{ SP: mC }, null, null, { SP: mC }])]), /wissel 3 bestaat niet meer/);
+await db.query(`update my_lineups set periodes = $1 where member_id = $2`, [JSON.stringify([{ SP: mC }, null, { K: mC }, { SP: mC }]), mC]);
+await db.exec(readFileSync(new URL('20261215000000_wissel3_weg.sql', dir), 'utf8'));
+assert.deepEqual((await user(C, `select periodes from my_lineups`))[0].periodes, [{ SP: mC }, null, { K: mC }, null], 'migratie: wissel 3 leeg, de rest blijft');
+assert.equal((await db.query(`select count(*)::int n from team_lineups where jsonb_typeof(periodes -> 3) <> 'null'`)).rows[0].n, 0, 'definitieve opstellingen zonder wissel 3');
 
 // ── Kratjes: + en − door spelercoach/coach, alleen voor spelers ──
 await fails(user(C, `select crate_add($1)`, [mA]), /alleen voor spelercoach/);

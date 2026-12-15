@@ -187,7 +187,13 @@ export function rideCounts(D) {
   return m;
 }
 
-// ───────── Opstelling met 4 periodes (begin, wisselbeurt 1-3) ─────────
+// ───────── Opstelling: Begin en wisselbeurt 1 en 2 (Wissel 3 vervalt, Rob 2026-12-15) ─────────
+// In de database blijft het een lijst van 4 periodes; de laatste is altijd leeg.
+// Een wisselbeurt duurt altijd 30 minuten (vast gegeven): Begin 0-30, Wissel 1 30-60, Wissel 2 60-90.
+export const WISSEL_MIN = 30;
+export const PERIODE_MIN = [[0, 30], [30, 60], [60, 90]];
+// Wissel 1 loopt over de rust heen: in de 1e helft geldt Begin of Wissel 1, in de 2e Wissel 1 of Wissel 2.
+export const PERIODES_IN_HELFT = { 1: [0, 1], 2: [1, 2] };
 // Voorkeursposities (8 keuzes) en de plekken van de 4-3-3 die ze vullen.
 export const POSITIES = [['K', 'Keeper'], ['LA', 'Linksachter'], ['CV', 'Centrale verdediger'], ['RA', 'Rechtsachter'],
   ['M', 'Middenvelder'], ['LB', 'Linksbuiten'], ['SP', 'Spits'], ['RB', 'Rechtsbuiten']];

@@ -1182,8 +1182,11 @@ const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING (eigen opstelling: iedereen; wedstrijdkaart: coaches maken hem definitief) ═════════
-const PERIODES = ['Begin', 'Wissel 1', 'Wissel 2', 'Wissel 3'];
-const PERIODE_LANG = ['Begin wedstrijd', 'Wisselbeurt 1', 'Wisselbeurt 2', 'Wisselbeurt 3'];
+// Drie periodes (Wissel 3 vervalt, Rob 2026-12-15); de opgeslagen lijst heeft er 4, de laatste altijd leeg.
+export const PERIODES = ['Begin', 'Wissel 1', 'Wissel 2'];
+const PERIODE_LANG = ['Begin wedstrijd', 'Wisselbeurt 1', 'Wisselbeurt 2'];
+// Gekozen periode in de editor (een oude keuze voor Wissel 3 valt terug op Wissel 2).
+export const luPer = (c) => Math.min(Number(c.ui.per ?? 0), PERIODES.length - 1);
 const POS_LABEL = Object.fromEntries(S.POSITIES);
 const gasten = (c) => c.members.filter((m) => m.role === 'gast');
 const keyOf = (m) => m.username ?? `gast:${m.first_name.match(/(\d+)$/)?.[1]}`;
@@ -1214,7 +1217,7 @@ export function lineupGasten(c, key) {
 function subsList(c, periodes, gn) {
   const n = (k) => esc(lsn(c, k, gn));
   const rows = [];
-  for (let i = 1; i < 4; i++) {
+  for (let i = 1; i < PERIODES.length; i++) {
     const d = S.subsBetween(S.periodAt(periodes, i - 1), S.periodAt(periodes, i), c.D.formatie);
     const items = [
       ...d.wissels.map((x) => `<div class="row static">${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${n(x.in)} <span class="muted">voor</span> <span class="out">▼</span> ${n(x.uit)}</span><span class="muted small">${esc(x.plek)}</span></span></div>`),
@@ -1254,9 +1257,9 @@ function luBench(c, veld, edit, sel, w, gn) {
   return groups.map(([t, l]) => { const rest = l.filter((m) => !op.has(keyOf(m))); return rest.length ? `${h2(t, ` <span class="muted">(${rest.length})</span>`)}<div class="benchrow">${rest.map(chip).join('')}</div>` : ''; }).join('');
 }
 
-// Editor of weergave van een opstelling met 4 periodes. gn: namen van de gastplekken.
+// Editor of weergave van een opstelling met 3 periodes (Begin, Wissel 1, Wissel 2). gn: namen van de gastplekken.
 export function lineupEditor(c, key, periodes, { edit, buttons = '', w = null, gn = {} }) {
-  const per = Number(c.ui.per ?? 0), veld = S.periodAt(periodes, per), sel = edit && c.luSel?.lu === key ? c.luSel : null;
+  const per = luPer(c), veld = S.periodAt(periodes, per), sel = edit && c.luSel?.lu === key ? c.luSel : null;
   const zelfde = per > 0 && !periodes[per];
   const gastNamen = edit && gasten(c).length ? `<div class="card gast-namen">${h2('Namen gastspelers', ' <span class="muted small">optioneel</span>')}
       ${gasten(c).map((m) => { const k = keyOf(m); return `<label>${esc(fullName(m))}<input type="text" maxlength="30" data-change="lu-gast" data-key="${esc(k)}" value="${esc(gn[k] ?? '')}" placeholder="Naam"></label>`; }).join('')}
