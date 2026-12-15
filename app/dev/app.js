@@ -746,8 +746,9 @@ function viewNewSeason() {
   return `${pageHead('Nieuw seizoen', 'Beheer')}
     <div class="card"><b class="red">Let op: dit kan niet ongedaan worden gemaakt</b>
       <p class="small">Alles van dit seizoen gaat definitief weg, voor het hele team:</p>
-      ${li(['Uitslagen, doelpunten, assists, kaarten en handmatige correcties (statistieken naar 0)', 'Alle boetes (de pot naar €0) en de kratjesstand',
-        'Het programma: alle wedstrijden van ODC, de overige resultaten (stand) en de opstellingen van de wedstrijdkaart', 'De agenda (trainingen en activiteiten), aanwezigheid en polls'])}
+      ${li(['Uitslagen, doelpunten, assists, kaarten en handmatige correcties, ook de aanpassingen voor Fantasy en ODCorito (statistieken naar 0)', 'Alle boetes (de pot naar €0) en de kratjesstand',
+        'Het programma: alle wedstrijden van ODC, de overige resultaten (stand) en de opstellingen van de wedstrijdkaart', 'De agenda (trainingen en activiteiten), aanwezigheid en polls',
+        'ODCorito: alle voorspellingen, de gekozen topscorers en het klassement'])}
       <p class="small">Dit blijft staan:</p>
       ${li(['Alle accounts, rollen en admins, en de teamcode', 'De boetelijst', "Profielfoto's, posities, eigen opstellingen en ieders homepage", 'Het logboek (met een regel "nieuw seizoen")'])}
     </div>
