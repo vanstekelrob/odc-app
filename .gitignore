@@ -9,3 +9,6 @@ supabase/functions/.env
 
 # Persoonlijke uitleg voor Rob, niet in de openbare repo
 uitleg/
+
+# Lokale testgegevens (Claude, dev-database); nooit in git
+*.local.txt

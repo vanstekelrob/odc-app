@@ -993,3 +993,72 @@ details[open]::details-content { height: auto; }
 /* Dev-markering: altijd zichtbaar bovenaan, zodat je dev en live niet verwart. */
 #devbadge { position: fixed; top: var(--safe-t); left: 50%; transform: translateX(-50%); z-index: 100; padding: 1px 10px; border-radius: 0 0 8px 8px;
   background: #c2410c; color: #fff; font: 700 10px/1.4 system-ui, sans-serif; letter-spacing: .08em; pointer-events: none; }
+
+/* ═════════ Desktop (Rob 2026-12-15: alleen dev, laptop zoals de Asus Vivobook, ruim 1024px breed) ═════════
+   Alleen weergave: dezelfde HTML en dezelfde knoppen. Hoofdmenu links, inhoud ruimer en gecentreerd,
+   onderblad als venster midden in beeld. Onder 1024px blijft alles zoals op de telefoon. */
+@media (min-width: 1024px) {
+  :root { --side-w: 232px; }
+  html { scroll-padding-bottom: 24px; }
+
+  /* Kopbalk over de volle breedte, hoofdmenu als zijbalk eronder */
+  #app:has(> .nav) { padding-left: var(--side-w); }
+  #app:has(> .nav) > .top { margin-left: calc(var(--side-w) * -1); padding-inline: 28px; }
+  .nav {
+    top: var(--top-h); right: auto; bottom: 0; width: var(--side-w); padding: 16px 12px; gap: 4px;
+    display: flex; flex-direction: column; justify-content: flex-start; overflow-y: auto;
+    border-top: 0; border-right: 1px solid var(--line);
+  }
+  .nav a { display: flex; align-items: center; justify-content: flex-start; align-content: normal; gap: 14px; min-height: 48px; padding: 0 16px; border-radius: 12px; font-size: .9375rem; }
+  .nav a[aria-current="page"] { background: var(--blue-soft); }
+  @media (hover: hover) { .nav a:not([aria-current="page"]):hover { background: #F8FAFC; color: var(--text); } }
+
+  /* Inhoud: eindpagina's smal genoeg om te lezen, hubs en homepage breder */
+  main { max-width: 920px; padding: 24px 32px 56px; }
+  main:has(.portal, .panels) { max-width: 1180px; }
+  .sec { margin: 0; padding: 18px 24px; border-radius: 16px 16px 0 0; }
+  .sec.solo { margin-bottom: 20px; }
+  .sec h1 { font-size: 1.5rem; }
+  .subnav { margin: 0; padding: 0 12px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 16px 16px; }
+  .subnav a, .subnav .soon { padding: 14px 14px 11px; font-size: .9375rem; }
+  .pg { padding-top: 20px; }
+  .greet h1 { font-size: 1.75rem; }
+
+  /* Hubs: panelen in kolommen naast elkaar */
+  .panels { grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 16px; }
+  .panel.wide { grid-column: 1 / -1; }
+  .panel-h { padding: 10px 16px; font-size: .8125rem; }
+  .panel-b { padding: 16px; gap: 12px; }
+  .list.flat { margin: 0 -16px; }
+  .list.flat .row { padding: 6px 16px; }
+
+  /* Homepage-vakken: ruimer en iets groter */
+  .portal { gap: 16px; }
+  .w-klein { min-height: 124px; }
+  .w-h { padding: 10px 44px 10px 16px; font-size: .75rem; }
+  .w-b { padding: 16px; font-size: .9375rem; }
+  .w-klein .w-b { padding: 24px 8px 14px; }
+  .k-label { font-size: .6875rem; }
+  .k-value { font-size: 1.625rem; }
+  .k-sub { font-size: .75rem; }
+
+  /* Tabellen en lijsten iets ruimer */
+  .tbl { font-size: .9375rem; }
+  .tbl td { padding: 8px 10px; }
+  .tbl th { padding: 10px; }
+  .kpi b { font-size: 1.75rem; }
+  .kpi span { font-size: .6875rem; }
+
+  /* Onderblad wordt een venster midden in beeld */
+  dialog#sheet { margin: auto; max-width: 600px; max-height: 86dvh; border-radius: 20px; box-shadow: 0 24px 64px rgba(24, 40, 59, .3); transform-origin: 50% 50%; }
+  dialog#sheet .sheet-head::before { display: none; }
+  .sheet-body { padding-bottom: 20px; }
+
+  /* DEV-badge onderaan de zijbalk, zodat hij niet over de Don Carlo-knop in de kopbalk ligt */
+  #devbadge { top: auto; bottom: 0; left: calc(var(--side-w) / 2); border-radius: 8px 8px 0 0; }
+
+  /* Plusknop en melding rekenen niet meer met een onderbalk */
+  .fab { right: 36px; bottom: 32px; }
+  #app:has(> .nav) ~ #toast { left: calc(50% + var(--side-w) / 2); bottom: 28px; }
+  #app:has(.fab) ~ #toast { bottom: 108px; }
+}
