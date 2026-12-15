@@ -989,3 +989,7 @@ details[open]::details-content { height: auto; }
 
 @property --fx-a { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
 @keyframes fx-spin { to { --fx-a: 360deg; } }
+
+/* Dev-markering: altijd zichtbaar bovenaan, zodat je dev en live niet verwart. */
+#devbadge { position: fixed; top: var(--safe-t); left: 50%; transform: translateX(-50%); z-index: 100; padding: 1px 10px; border-radius: 0 0 8px 8px;
+  background: #c2410c; color: #fff; font: 700 10px/1.4 system-ui, sans-serif; letter-spacing: .08em; pointer-events: none; }

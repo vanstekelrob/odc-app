@@ -16,6 +16,8 @@ import * as FX from './fx.js'; // bewegings- en gevoelseffecten
 const sb = SUPABASE_URL && SUPABASE_KEY
   ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true, flowType: 'pkce' } })
   : null;
+// Zichtbaar welke database deze dev-versie gebruikt (eerste vier tekens van het projectadres).
+document.getElementById('devbadge').textContent = `DEV · ${new URL(SUPABASE_URL).hostname.slice(0, 4)}`;
 const app = document.getElementById('app');
 const sheet = document.getElementById('sheet');
 const USERNAME = /^[a-z0-9._-]{3,20}$/;
