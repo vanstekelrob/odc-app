@@ -136,3 +136,34 @@ console.log('stats.test correcties: alles goed');
     SD.PERIODE_MIN.map(([a, b], i) => ((h === 1 ? a < rust : b > rust) ? i : null)).filter((i) => i !== null), `wisselbeurten in helft ${h}`);
 }
 console.log('stats.test wisselbeurten (dev): alles goed');
+
+// ── Dev-versie: ruststand en linie per doelpunt (Rob 2026-12-15) ──
+{
+  const W = (x) => ({ status: 'gespeeld', voor: 2, tegen: 1, tegenH1: 0, goals: [{ door: 'a', helft: 1 }, { door: 'eigen', helft: 2 }], ...x });
+  assert.deepEqual(SD.ruststand(W()), { voor: 1, tegen: 0 }, 'ODC = doelpunten in de 1e helft (ook een eigen doelpunt van de tegenstander)');
+  assert.equal(SD.ruststand(W({ tegenH1: null })), null, 'tegendoelpunten 1e helft onbekend');
+  assert.equal(SD.ruststand(W({ goals: [{ door: 'a', helft: 1 }, { door: 'b' }] })), null, 'een doelpunt zonder helft');
+  assert.equal(SD.ruststand(W({ status: 'gepland' })), null, 'niet gespeeld');
+  assert.deepEqual(SD.ruststand(W({ voor: 0, goals: [], tegenH1: 1 })), { voor: 0, tegen: 1 }, '0 doelpunten: ruststand bestaat');
+
+  // a: Begin Verdediging, Wissel 1 Aanval, Wissel 2 (leeg = als Wissel 1) Aanval. b: Begin Middenveld, Wissel 1 op de bank, Wissel 2 Middenveld.
+  const P = [{ K: 'k', CVL: 'a', MC: 'b' }, { K: 'k', SP: 'a' }, null, null];
+  const L = (key, h) => SD.liniesVanSpeler(P, key, h);
+  assert.deepEqual(L('a', 1), { opties: [{ periode: 0, linie: 'V' }, { periode: 1, linie: 'A' }], keuze: true, linie: null }, 'twee linies in één helft: kiezen');
+  assert.deepEqual(L('a', 2), { opties: [{ periode: 1, linie: 'A' }, { periode: 2, linie: 'A' }], keuze: false, linie: 'A' }, '2e helft: twee keer Aanval, geen keuze');
+  assert.deepEqual(L('k', 1), { opties: [{ periode: 0, linie: 'K' }, { periode: 1, linie: 'K' }], keuze: false, linie: 'K' }, 'één linie');
+  assert.deepEqual(L('b', 1), { opties: [{ periode: 0, linie: 'M' }], keuze: false, linie: 'M' }, 'op de bank in één van de twee wisselbeurten');
+  assert.deepEqual(L('x', 1), { opties: [], keuze: false, linie: null }, 'niet in het veld: linie onbekend');
+  assert.deepEqual(SD.liniesVanSpeler(null, 'a', 1), { opties: [], keuze: false, linie: null }, 'geen opstelling');
+  assert.deepEqual(SD.liniesVanSpeler([{ SP: 'gast:1' }, null, null, null], 'gast:1', 1).opties, [], 'gastplek krijgt geen linie');
+  assert.equal(SD.liniesVanSpeler(P, null, 1).linie, null, 'eigen doelpunt (geen speler)');
+  assert.equal(L('a', null).keuze, true, 'zonder helft: hele wedstrijd');
+  assert.equal(SD.linieVan(P, 'a', 1, 0), 'V', 'gekozen wisselbeurt Begin');
+  assert.equal(SD.linieVan(P, 'a', 1, 1), 'A', 'gekozen wisselbeurt Wissel 1');
+  assert.equal(SD.linieVan(P, 'a', 1, null), null, 'keuze open: onbekend');
+  assert.equal(SD.linieVan(P, 'a', 2, null), 'A', 'enige linie');
+  assert.equal(SD.linieVan(P, 'b', 1, 1), null, 'op de bank in de gekozen wisselbeurt');
+  assert.equal(SD.linieVan(null, 'a', 1, 0), null, 'geen opstelling');
+  assert.deepEqual(Object.keys(SD.LINIE_VAN_PLEK).sort(), ['CVL', 'CVR', 'K', 'LA', 'LB', 'MC', 'ML', 'MR', 'RA', 'RB', 'SP'], 'alle plekken van de 4-3-3');
+}
+console.log('stats.test ruststand en linies (dev): alles goed');

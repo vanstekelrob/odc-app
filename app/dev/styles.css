@@ -531,6 +531,31 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .pitch.tiny { margin: 6px auto 0; width: 100%; }
 .pitch.tiny .pl .avatar.pl-av { width: 26px; height: 26px; font-size: .5625rem; border-width: 1.5px; }
 .field-row.card-row { grid-template-columns: 1fr 1fr auto; align-items: end; }
+
+/* ── Uitslag in twee helften (Rob 2026-12-15): tabs op mobiel, naast elkaar vanaf 700px ── */
+.tabs button {
+  flex: 1 0 auto; min-height: 40px; padding: 0 6px; border: 0; border-radius: 9px; background: none; cursor: pointer;
+  font: inherit; font-size: .8125rem; font-weight: 600; color: var(--muted); white-space: nowrap;
+}
+.tabs button[aria-selected="true"] { background: var(--blue); color: #fff; }
+.helften { display: grid; gap: 12px; }
+.helften > .tabs { margin-bottom: 0; }
+.helft { display: grid; gap: 10px; align-content: start; }
+.helft > h3 { display: none; margin: 0; font-size: 1rem; }
+.helften[data-actief="1"] > .helft[data-h="2"], .helften[data-actief="2"] > .helft[data-h="1"] { display: none; }
+.helft-kies { display: grid; gap: 8px; padding: 12px 14px; border: 1px solid #F5C2C5; border-radius: 12px; background: var(--red-soft); }
+.helft-kies .goal-row { border-top-color: #F5C2C5; }
+.zet { display: flex; gap: 8px; flex-wrap: wrap; }
+.zet .btn { flex: 1 1 auto; }
+.eindstand { margin: 0; }
+@media (min-width: 700px) {
+  dialog#sheet:has(.helften) { max-width: 920px; }
+  .helften { grid-template-columns: 1fr 1fr; column-gap: 24px; }
+  .helften > .tabs, .helft .naar-h2 { display: none; }
+  .helften > .helft-kies { grid-column: 1 / -1; }
+  .helften[data-actief] > .helft[data-h] { display: grid; }
+  .helft > h3 { display: block; }
+}
 .card-row > .btn { min-height: var(--tap); min-width: var(--tap); }
 .seg + .btn { margin-top: 8px; }
 

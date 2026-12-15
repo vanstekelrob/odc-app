@@ -200,6 +200,8 @@ function listProgramma(c) {
 }
 
 const MATCH_TABS = [['', 'Overzicht'], ['opstelling', 'Opstelling'], ['verloop', 'Verloop'], ['stemming', 'MotM'], ['aanwezig', 'Aanwezig']];
+// Ruststand in thuis-uit volgorde, zoals de uitslag.
+const rustScore = (w) => (w.odcThuis ? `${w.rust.voor}-${w.rust.tegen}` : `${w.rust.tegen}-${w.rust.voor}`);
 function matchCard(c, id, tab = '') {
   const w = c.D.wedstrijden.find((x) => x.id === id);
   if (!w) return null;
@@ -208,8 +210,9 @@ function matchCard(c, id, tab = '') {
       <span class="team">${esc(w.thuis)}</span>
       ${gespeeld ? `<span class="res num">${w.odcThuis ? w.voor : w.tegen} - ${w.odcThuis ? w.tegen : w.voor}</span>` : `<span class="vs num">${esc(w.tijd ?? '–')}</span>`}
       <span class="team">${esc(w.uit)}</span></div>
-    <p class="band-sub">${esc(dLong(w.datum))}${w.ronde ? ` · ronde ${w.ronde}` : ''} · ${gespeeld ? `${esc(RES_LABEL[S.result(w)])}` : w.afgelast ? 'afgelast' : 'nog te spelen'}</p>`;
+    <p class="band-sub">${esc(dLong(w.datum))}${w.ronde ? ` · ronde ${w.ronde}` : ''} · ${gespeeld ? `${esc(RES_LABEL[S.result(w)])}${w.rust ? ` · rust ${rustScore(w)}` : ''}` : w.afgelast ? 'afgelast' : 'nog te spelen'}</p>`;
   const name = (k) => (k === 'eigen' ? 'Eigen doelpunt tegenstander' : nm(c, k));
+  const hTxt = (x) => (x.helft ? `${x.helft}e helft` : '');
   let body = '';
   if (tab === '') {
     const loc = w.locatie, adres = [loc.adres, loc.plaats].filter(Boolean).join(', ');
@@ -223,8 +226,8 @@ function matchCard(c, id, tab = '') {
         ${route ? `<a class="btn ghost sm" href="${route}" target="_blank" rel="noopener noreferrer">${icon('ext')}Route</a>` : ''}
       </div>
       ${gespeeld ? `${h2('Doelpunten')}${w.goals.length ? `<div class="list">${w.goals.map((g) => `<div class="row static"><span class="min num">${g.min == null ? '' : `${g.min}'`}</span>${icon('ball')}
-          <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist ? `<span class="muted small">assist ${esc(nm(c, g.assist))}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
-        ${w.kaarten?.length ? `${h2('Kaarten')}<div class="list">${w.kaarten.map((k) => `<div class="row static">${cardChip(k.kleur)}<span class="grow name">${esc(name(k.speler))}</span><span class="muted small">${k.kleur === 'geel' ? 'Geel' : 'Rood'}</span></div>`).join('')}</div>` : ''}
+          <span class="grow"><span class="name">${esc(name(g.door))}</span>${g.assist || g.helft ? `<span class="muted small">${[hTxt(g), g.assist && `assist ${esc(nm(c, g.assist))}`].filter(Boolean).join(' · ')}</span>` : ''}</span></div>`).join('')}</div>` : empty('Geen doelpunten.')}
+        ${w.kaarten?.length ? `${h2('Kaarten')}<div class="list">${w.kaarten.map((k) => `<div class="row static">${cardChip(k.kleur)}<span class="grow name">${esc(name(k.speler))}</span><span class="muted small">${[k.kleur === 'geel' ? 'Geel' : 'Rood', hTxt(k)].filter(Boolean).join(' · ')}</span></div>`).join('')}</div>` : ''}
         ${w.motm.winnaars.length ? h2('Man of the Match') : ''}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${editBar(c, `${w.datum <= c.today && !w.afgelast ? `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>` : ''}
@@ -234,13 +237,19 @@ function matchCard(c, id, tab = '') {
   } else if (tab === 'opstelling') {
     body = cardLineup(c, w);
   } else if (tab === 'verloop') {
-    const ev = [...w.wissels.map((s) => ({ min: s.min, t: 'w', s })), ...w.goals.filter((g) => g.min != null).map((g) => ({ min: g.min, t: 'g', g }))].sort((a, b) => a.min - b.min);
+    // Per helft (Rob 2026-12-15): doelpunten en kaarten hebben een helft maar geen minuut. Wissels (nog niet gebouwd) wel een minuut.
+    const inH = (h) => [...w.wissels.filter((s) => (h === 1 ? s.min <= 45 : s.min > 45)).sort((a, b) => a.min - b.min).map((s) => ({ min: s.min, t: 'w', s })),
+      ...w.goals.filter((g) => g.helft === h).map((g) => ({ t: 'g', g })), ...(w.kaarten ?? []).filter((k) => k.helft === h).map((k) => ({ t: 'c', k }))];
+    const eind = `${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}`;
+    const zonder = w.goals.some((g) => !g.helft) || (w.kaarten ?? []).some((k) => !k.helft);
     body = !gespeeld ? empty('Het verloop staat hier tijdens en na de wedstrijd.', 'clock')
-      : `<div class="list timeline-list">${[{ min: 0, t: 'k', label: 'Aftrap' }, ...ev.filter((e) => e.min <= 45), { min: 45, t: 'k', label: 'Rust' }, ...ev.filter((e) => e.min > 45), { min: 90, t: 'k', label: `Einde · ${w.odcThuis ? w.voor : w.tegen}-${w.odcThuis ? w.tegen : w.voor}` }]
-        .map((e) => (e.t === 'k' ? `<div class="row static mark"><span class="min num">${e.min}'</span><span class="grow"><b>${esc(e.label)}</b></span></div>`
-          : e.t === 'w' ? `<div class="row static"><span class="min num">${e.min}'</span>${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(nm(c, e.s.in))}</span><span class="muted small"><span class="out">▼</span> ${esc(nm(c, e.s.uit))}</span></span></div>`
-            : `<div class="row static"><span class="min num">${e.min}'</span>${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`)).join('')}</div>
-        ${w.goals.some((g) => g.min == null) ? '<p class="muted small">Doelpunten zonder minuut staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}`;
+      : `<div class="list timeline-list">${[{ min: 0, t: 'k', label: 'Aftrap' }, ...inH(1), { min: 45, t: 'k', label: w.rust ? `Rust · ${rustScore(w)}` : 'Rust' }, ...inH(2), { min: 90, t: 'k', label: `Einde · ${eind}` }]
+        .map((e) => { const min = `<span class="min num">${e.min == null ? '' : `${e.min}'`}</span>`;
+          return e.t === 'k' ? `<div class="row static mark">${min}<span class="grow"><b>${esc(e.label)}</b></span></div>`
+            : e.t === 'w' ? `<div class="row static">${min}${icon('swap')}<span class="grow"><span class="name"><span class="in">▲</span> ${esc(nm(c, e.s.in))}</span><span class="muted small"><span class="out">▼</span> ${esc(nm(c, e.s.uit))}</span></span></div>`
+              : e.t === 'c' ? `<div class="row static">${min}${cardChip(e.k.kleur)}<span class="grow"><span class="name">${esc(name(e.k.speler))}</span><span class="muted small">${e.k.kleur === 'geel' ? 'Gele kaart' : 'Rode kaart'}</span></span></div>`
+                : `<div class="row static">${min}${icon('ball')}<span class="grow"><span class="name">${esc(name(e.g.door))}</span>${e.g.assist ? `<span class="muted small">assist ${esc(nm(c, e.g.assist))}</span>` : ''}</span></div>`; }).join('')}</div>
+        ${zonder ? '<p class="muted small">Doelpunten en kaarten zonder helft (ingevuld voordat er per helft werd geregistreerd) staan niet op de tijdlijn; je ziet ze bij Overzicht.</p>' : ''}`;
   } else if (tab === 'stemming') {
     const m = w.motm, open = m.sluit > Date.now();
     if (!gespeeld) body = empty('Stemmen opent als de uitslag is ingevuld en duurt 48 uur.', 'star');

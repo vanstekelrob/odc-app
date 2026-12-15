@@ -194,6 +194,33 @@ export const WISSEL_MIN = 30;
 export const PERIODE_MIN = [[0, 30], [30, 60], [60, 90]];
 // Wissel 1 loopt over de rust heen: in de 1e helft geldt Begin of Wissel 1, in de 2e Wissel 1 of Wissel 2.
 export const PERIODES_IN_HELFT = { 1: [0, 1], 2: [1, 2] };
+
+// Ruststand (ODC, tegenstander): alleen als elk doelpunt een helft heeft en de tegendoelpunten in de 1e helft bekend zijn.
+export function ruststand(w) {
+  if (w.status !== 'gespeeld' || w.tegenH1 == null || w.goals.some((g) => !g.helft)) return null;
+  return { voor: w.goals.filter((g) => g.helft === 1).length, tegen: w.tegenH1 };
+}
+
+// Linie per plek in de 4-3-3: Keeper, Verdediging, Middenveld, Aanval.
+export const LINIE_VAN_PLEK = { K: 'K', LA: 'V', CVL: 'V', CVR: 'V', RA: 'V', ML: 'M', MC: 'M', MR: 'M', LB: 'A', SP: 'A', RB: 'A' };
+export const LINIE_NAAM = { K: 'Keeper', V: 'Verdediging', M: 'Middenveld', A: 'Aanval' };
+const plekVan = (veld, key) => Object.keys(veld).find((p) => veld[p] === key) ?? null;
+// In welke wisselbeurten van een helft (of de hele wedstrijd als helft leeg is) stond een speler in het veld, en in welke linie?
+// keuze = de staf moet de wisselbeurt kiezen, omdat de speler in die helft in twee linies stond. Gastplekken krijgen geen linie.
+export function liniesVanSpeler(periodes, key, helft) {
+  const opties = [];
+  if (periodes && key && !isGast(key)) for (const p of PERIODES_IN_HELFT[helft] ?? [0, 1, 2]) {
+    const plek = plekVan(periodAt(periodes, p), key);
+    if (plek) opties.push({ periode: p, linie: LINIE_VAN_PLEK[plek] });
+  }
+  const linies = [...new Set(opties.map((o) => o.linie))];
+  return { opties, keuze: linies.length > 1, linie: linies.length === 1 ? linies[0] : null };
+}
+// De linie van een scorer of aangever: uit de gekozen wisselbeurt, anders de enige mogelijke; onbekend = null.
+export function linieVan(periodes, key, helft, periode) {
+  if (periode == null) return liniesVanSpeler(periodes, key, helft).linie;
+  return periodes && key && !isGast(key) ? LINIE_VAN_PLEK[plekVan(periodAt(periodes, periode), key)] ?? null : null;
+}
 // Voorkeursposities (8 keuzes) en de plekken van de 4-3-3 die ze vullen.
 export const POSITIES = [['K', 'Keeper'], ['LA', 'Linksachter'], ['CV', 'Centrale verdediger'], ['RA', 'Rechtsachter'],
   ['M', 'Middenvelder'], ['LB', 'Linksbuiten'], ['SP', 'Spits'], ['RB', 'Rechtsbuiten']];

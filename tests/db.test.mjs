@@ -311,6 +311,34 @@ assert.deepEqual((await user(C, `select nr, door, assist from match_goals where 
   [[1, mA, mC], [2, null, null], [3, gast, mA]], 'doelpunten in volgorde');
 await user(B, `select set_match_result('w1', 1, 1, $1)`, [goals([{ door: mC, assist: null }])]);
 assert.equal((await user(C, `select count(*)::int n from match_goals where wedstrijd_id = 'w1'`))[0].n, 1, 'wijzigen vervangt de doelpunten');
+// Uitslag in twee helften (Rob 2026-12-15): helft per doelpunt en kaart, wisselbeurt alleen als die nodig is, tegendoelpunten in de 1e helft
+const H = (sql, p) => user(B, sql, p);
+await H(`select set_match_result(p_wedstrijd => 'w1', p_voor => 3, p_tegen => 2, p_goals => $1, p_kaarten => $2, p_tegen_h1 => 1)`, [goals([
+  { door: mA, assist: mC, helft: 1, periode: 0, assist_periode: 1 }, { door: null, assist: null, helft: 2 }, { door: gast, assist: mA, helft: 2, periode: 2 }]),
+  JSON.stringify([{ speler: mA, kleur: 'geel', helft: 2 }])]);
+assert.equal((await user(C, `select tegen_h1 from match_results where wedstrijd_id = 'w1'`))[0].tegen_h1, 1, 'tegendoelpunten 1e helft');
+assert.deepEqual((await user(C, `select helft, periode, assist_periode from match_goals where wedstrijd_id = 'w1' order by nr`)).map((r) => [r.helft, r.periode, r.assist_periode]),
+  [[1, 0, 1], [2, null, null], [2, 2, null]], 'helft en wisselbeurt per doelpunt');
+assert.equal((await user(C, `select helft from match_cards where wedstrijd_id = 'w1'`))[0].helft, 2, 'helft per kaart');
+const g1 = (x) => goals([{ door: mA, assist: mC, ...x }]);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ helft: 3 })]), /1e of de 2e helft/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ helft: 'x' })]), /ongeldig doelpunt/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ periode: 0 })]), /alleen bij een doelpunt met een helft/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ helft: 1, periode: 2 })]), /valt niet in die helft/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ helft: 2, periode: 0 })]), /valt niet in die helft/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [g1({ helft: 1, assist_periode: 2 })]), /valt niet in die helft/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [goals([{ door: null, assist: null, helft: 1, periode: 1 }])]), /geen wisselbeurt/);
+await fails(H(`select set_match_result('w1', 1, 0, $1)`, [goals([{ door: mA, assist: null, helft: 2, assist_periode: 1 }])]), /alleen bij een assist/);
+await fails(H(`select set_match_result('w1', 0, 2, '[]', null, 3)`), /niet meer doelpunten/);
+await fails(H(`select set_match_result('w1', 0, 2, '[]', null, -1)`), /niet meer doelpunten/);
+await fails(H(`select set_match_result('w1', 0, 0, '[]', $1)`, [JSON.stringify([{ speler: mA, kleur: 'geel', helft: 0 }])]), /kaart valt in de 1e of de 2e helft/);
+await fails(user(C, `select set_match_result('w1', 1, 0, $1, null, 0)`, [g1({ helft: 1 })]), /alleen voor spelercoach/);
+await fails(user(B, `update match_goals set helft = 2 where wedstrijd_id = 'w1'`), /permission denied/);
+// een uitslag zonder helften blijft kunnen (oude uitslagen, ongedaan maken van Don Carlo); kaarten weg = boetes weg
+await H(`select set_match_result(p_wedstrijd => 'w1', p_voor => 1, p_tegen => 1, p_goals => $1, p_kaarten => '[]')`, [goals([{ door: mC, assist: null }])]);
+assert.deepEqual((await user(C, `select r.tegen_h1, g.helft, g.periode from match_results r join match_goals g using (wedstrijd_id) where wedstrijd_id = 'w1'`))[0],
+  { tegen_h1: null, helft: null, periode: null }, 'zonder helften: alles leeg');
+assert.equal((await db.query(`select count(*)::int n from fines where wedstrijd_id = 'w1'`)).rows[0].n, 0, 'kaartboete van w1 weer weg');
 await user(B, `select set_match_result('w1', 0, 2, '[]')`);
 await fails(user(B, `select adjust_stat($1, 'goals', 2)`, [mA]), /\+1 of/);
 await fails(user(B, `select adjust_stat($1, 'kaarten', 1)`, [mA]), /goals, assists, geel of rood/);
@@ -323,7 +351,7 @@ await fails(user(B, `select adjust_stat($1, 'goals', 1)`, [gast]), /alleen voor 
 await fails(user(B, `update stat_corrections set goals = 9 where true`), /permission denied/);
 await fails(user(B, `select require_player($1)`, [mA]), /permission denied/);
 assert.deepEqual((await db.query(`select action from audit_log where action in ('kratje_plus','kratje_min','uitslag','correctie') order by id`)).rows.map((r) => r.action),
-  ['kratje_plus', 'kratje_plus', 'kratje_plus', 'kratje_min', 'kratje_min', 'uitslag', 'uitslag', 'uitslag', 'correctie', 'correctie', 'correctie'], 'logboek');
+  ['kratje_plus', 'kratje_plus', 'kratje_plus', 'kratje_min', 'kratje_min', 'uitslag', 'uitslag', 'uitslag', 'uitslag', 'uitslag', 'correctie', 'correctie', 'correctie'], 'logboek');
 // kaarten corrigeren: geen boete erbij
 const boetesVoor = (await db.query(`select count(*)::int n from fines`)).rows[0].n;
 await user(B, `select adjust_stat($1, 'geel', 1)`, [mA]);

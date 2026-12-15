@@ -6,8 +6,8 @@ import { SUPABASE_URL, SUPABASE_KEY, EMAIL_DOMAIN } from './config.js';
 import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
-import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, luPer, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
-import { periodAt, moveInLineup, POSITIES, standings } from './stats.js';
+import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, luPer, PERIODES, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
+import { periodAt, moveInLineup, POSITIES, standings, ruststand, liniesVanSpeler, PERIODES_IN_HELFT, LINIE_NAAM } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
 import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
@@ -223,13 +223,13 @@ async function loadCore() {
     sb.from('team_lineups').select('wedstrijd_id,periodes,gasten').eq('definitief', true).then(must),
     sb.from('my_lineups').select('periodes,gasten').maybeSingle().then(must),
     sb.from('crates').select('member_id,datum,door').order('id').then(must),
-    sb.from('match_results').select('wedstrijd_id,voor,tegen').then(must),
-    sb.from('match_goals').select('wedstrijd_id,nr,door,assist').order('nr').then(must),
+    sb.from('match_results').select('wedstrijd_id,voor,tegen,tegen_h1').then(must),
+    sb.from('match_goals').select('wedstrijd_id,nr,door,assist,helft,periode,assist_periode').order('nr').then(must),
     sb.from('stat_corrections').select('member_id,goals,assists,geel,rood').then(must),
     sb.from('notification_reads').select('note_id').then(must),
     sb.from('fine_types').select('id,naam,bedrag,kaart').order('volgorde').then(must),
     sb.from('fines').select('id,member_id,type_id,naam,bedrag,datum,door,wedstrijd_id').order('id').then(must),
-    sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur').order('nr').then(must),
+    sb.from('match_cards').select('wedstrijd_id,nr,member_id,kleur,helft').order('nr').then(must),
     sb.from('polls').select('id,vraag,opties,sluit_datum,sluit_tijd,anoniem,door,created_at').order('created_at', { ascending: false }).then(must),
     sb.from('poll_votes').select('poll_id,member_id,optie').then(must),
     sb.rpc('poll_counts').then(must),
@@ -926,8 +926,10 @@ const ACTIONS = {
     const ok = await busy(el, async () => { must(await sb.rpc('adjust_stat', { p_member: idOfKey(el.dataset.key), p_kind: el.dataset.kind, p_delta: Number(el.dataset.d) })); return true; });
     if (ok) { await busy(null, refresh); toast('Gecorrigeerd'); }
   },
-  'card-add': (el) => el.closest('form').querySelector('[data-cards]').insertAdjacentHTML('beforeend', cardRow(ctx())),
-  'card-del': (el) => el.closest('.card-row').remove(),
+  'card-add': (el) => el.closest('.helft').querySelector('[data-cards]').insertAdjacentHTML('beforeend', cardRow(ctx())),
+  'card-del': (el) => { const form = el.closest('form'); (el.closest('[data-los]') ?? el.closest('.card-row')).remove(); kiesKlaar(form); },
+  helft: (el) => showHelft(el.closest('form'), Number(el.dataset.h)),
+  'helft-zet': (el) => helftZet(el),
   'drivers-open': (el) => openDriversSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   'result-open': (el) => openResultSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id)),
   // ── Agenda (spelercoach en coach) ──
@@ -1189,7 +1191,7 @@ function toMatch(r) {
   const odc = state.demo.odc, tijd = r.tijd?.slice(0, 5) ?? null;
   return { id: r.id, datum: r.datum, tijd, start: new Date(`${r.datum}T${tijd ?? '23:59'}`).getTime(), tegenstander: r.tegenstander,
     odcThuis: r.thuis, thuis: r.thuis ? odc : r.tegenstander, uit: r.thuis ? r.tegenstander : odc, locatie: { naam: r.locatie ?? null }, afgelast: r.afgelast,
-    status: 'gepland', ronde: null, nr: null, selectie: [], basis: {}, wissels: [], goals: [], kaarten: [], motm: { winnaars: [], stemmen: {} }, reacties: {}, rijders: [], gepubliceerd: false };
+    status: 'gepland', ronde: null, nr: null, selectie: [], basis: {}, wissels: [], goals: [], kaarten: [], tegenH1: null, rust: null, motm: { winnaars: [], stemmen: {} }, reacties: {}, rijders: [], gepubliceerd: false };
 }
 
 // ── Opstellingen: in de database staan member-id's, in de app gebruikersnamen ('gast:N' voor gastplekken) ──
@@ -1233,10 +1235,12 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
   for (const r of results) {
     const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id);
     if (!w) continue;
-    w.voor = r.voor; w.tegen = r.tegen; w.status = 'gespeeld';
+    w.voor = r.voor; w.tegen = r.tegen; w.tegenH1 = r.tegen_h1; w.status = 'gespeeld';
     w.goals = goals.filter((g) => g.wedstrijd_id === r.wedstrijd_id)
-      .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null }));
-    w.kaarten = cards.filter((k) => k.wedstrijd_id === r.wedstrijd_id && key.has(k.member_id)).map((k) => ({ speler: key.get(k.member_id), kleur: k.kleur }));
+      .map((g) => ({ min: null, door: g.door ? key.get(g.door) ?? null : 'eigen', assist: g.assist ? key.get(g.assist) ?? null : null,
+        helft: g.helft, periode: g.periode, assistPeriode: g.assist_periode }));
+    w.kaarten = cards.filter((k) => k.wedstrijd_id === r.wedstrijd_id && key.has(k.member_id)).map((k) => ({ speler: key.get(k.member_id), kleur: k.kleur, helft: k.helft }));
+    w.rust = ruststand(w);
     // In de wedstrijdselectie (telt als "Wed."): wie Aanwezig zei, plus wie scoorde of een assist gaf.
     w.selectie = [...new Set([...Object.keys(w.reacties).filter((k) => w.reacties[k] === 'ja'), ...w.goals.flatMap((g) => [g.door, g.assist]).filter((k) => k && k !== 'eigen')])];
   }
@@ -1473,69 +1477,173 @@ async function saveFine(form) {
 }
 
 // Uitslag invullen: eindstand en per doelpunt van ODC wie scoorde en de assist.
+// Uitslag in twee helften (Rob 2026-12-15). Per helft: doelpunten van ODC en de tegenstander, de doelpuntrijen en de kaarten;
+// de eindstand is de som. Op mobiel tabs, vanaf 700px naast elkaar. Doelpunten en kaarten zonder helft (een uitslag van vóór de
+// helften, of van Don Carlo) staan in het blok "Helft nog kiezen"; opslaan kan pas als dat blok leeg is. Geen minuut per doelpunt.
+const helftNaam = (h) => `${h}e helft`;
+const tegenKort = (w) => w.tegenstander.replace(/\s+O23-\d+$/, '');
 function openResultSheet(w, pre = null) {
-  const c = ctx(), tegen = w.tegenstander.replace(/\s+O23-\d+$/, ''), v = { ...w, ...pre };
+  const c = ctx(), tegen = tegenKort(w), v = { ...w, ...pre }, voor = v.voor ?? 0, tg = v.tegen ?? 0;
+  const goals = (v.goals ?? []).slice(0, voor);
+  while (goals.length < voor) goals.push({}); // Don Carlo: meer doelpunten dan bekende scorers
+  const kaarten = v.kaarten ?? [], heeftH = (x) => x.helft === 1 || x.helft === 2;
+  // tegendoelpunten in de 1e helft: uit de opgeslagen uitslag (zolang de eindstand gelijk is), of 0 bij 0 tegen; anders onbekend
+  const tegenH1 = !tg ? 0 : tg === w.tegen && w.tegenH1 != null ? w.tegenH1 : null;
+  const los = goals.filter((g) => !heeftH(g)), kLos = kaarten.filter((k) => !heeftH(k));
+  const panel = (h) => {
+    const gs = goals.filter((g) => g.helft === h);
+    return `<section class="helft" data-h="${h}" id="helft-${h}" role="tabpanel" aria-labelledby="tab-helft-${h}">
+      <h3>${helftNaam(h)}</h3>
+      <div class="field-row">
+        <label>ODC <input type="number" name="voor_h" inputmode="numeric" min="0" max="30" value="${gs.length}"></label>
+        <label>${esc(tegen)} <input type="number" name="tegen_h" inputmode="numeric" min="0" max="30" value="${tegenH1 == null ? '' : h === 1 ? tegenH1 : tg - tegenH1}" placeholder="?"></label>
+      </div>
+      <div data-goals>${goalRows(c, w, h, gs.length, gs)}</div>
+      <div class="goal-row"><b>Kaarten</b><div data-cards>${kaarten.filter((k) => k.helft === h).map((k) => cardRow(c, k)).join('')}</div>
+        <button type="button" class="btn ghost sm" data-action="card-add">${icon('plus')}Kaart toevoegen</button></div>
+      ${h === 1 ? `<button type="button" class="btn ghost naar-h2" data-action="helft" data-h="2">Naar 2e helft${icon('chevron')}</button>` : ''}
+    </section>`;
+  };
   sheet.innerHTML = `<div class="sheet-body">
     <div class="sheet-head"><div class="grow"><h2>${w.status === 'gespeeld' ? 'Uitslag wijzigen' : 'Uitslag invullen'}</h2>
       <div class="muted small">${esc(w.odcThuis ? 'Thuis' : 'Uit')} tegen ${esc(tegen)} · ${esc(dShort(w.datum))}</div></div></div>
     <form data-form="result" data-id="${esc(w.id)}" novalidate>
-      <div class="field-row">
-        <label>ODC <input type="number" name="voor" inputmode="numeric" min="0" max="30" value="${v.voor ?? 0}" required></label>
-        <label>${esc(tegen)} <input type="number" name="tegen" inputmode="numeric" min="0" max="30" value="${v.tegen ?? 0}" required></label>
+      <div class="helften" data-actief="1">
+        <div class="tabs" role="tablist" aria-label="Helft">${[1, 2].map((h) => `<button type="button" role="tab" id="tab-helft-${h}" aria-controls="helft-${h}" aria-selected="${h === 1}" data-action="helft" data-h="${h}">${helftNaam(h)}</button>`).join('')}</div>
+        ${los.length || kLos.length ? `<section class="helft-kies" data-kies><b>Helft nog kiezen</b>
+          <p class="small m0">${pre ? 'Don Carlo weet niet in welke helft dit gebeurde.' : 'Deze uitslag is ingevuld voordat er per helft werd geregistreerd.'} Kies per regel de helft; opslaan kan als dit blok leeg is.</p>
+          ${los.map((g) => goalRow(c, w, 0, 0, g)).join('')}${kLos.map((k) => cardRow(c, k, true)).join('')}</section>` : ''}
+        ${panel(1)}${panel(2)}
       </div>
-      <div data-goals>${goalRows(c, v.voor ?? 0, v.goals ?? [])}</div>
-      <div class="goal-row"><b>Kaarten</b><div data-cards>${(v.kaarten ?? []).map((k) => cardRow(c, k)).join('')}</div>
-        <button type="button" class="btn ghost sm" data-action="card-add">${icon('plus')}Kaart toevoegen</button>
-        <p class="muted small m0">Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p></div>
+      <p class="eindstand" data-eind></p>
+      ${w.status === 'gespeeld' && !w.rust ? `<p class="muted small m0">Nu opgeslagen: ODC ${w.voor} – ${w.tegen} ${esc(tegen)}.${w.tegenH1 == null && w.tegen ? ' Vul per helft in hoeveel doelpunten de tegenstander maakte.' : ''}</p>` : ''}
+      <p class="muted small m0">Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p>
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">Opslaan</button>
     </form>
     <button class="btn link" data-action="sheet-close">Annuleren</button></div>`;
+  const form = sheet.querySelector('form');
+  eindstand(form);
   if (!sheet.open) sheet.showModal();
 }
-function goalRows(c, n, prev) {
+// Eindstand = som van de helften (plus doelpunten die nog geen helft hebben); alleen weergave.
+function eindstand(form) {
+  const w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id);
+  const som = (n) => [...form.querySelectorAll(`[name=${n}]`)].reduce((s, i) => (s == null || i.value === '' ? null : s + (Number(i.value) || 0)), 0);
+  const voor = som('voor_h') + form.querySelectorAll('[data-kies] [data-los="goal"]').length, tegen = som('tegen_h');
+  form.querySelector('[data-eind]').innerHTML = `Eindstand: <b class="num">ODC ${voor} – ${tegen ?? '?'}</b> ${esc(tegenKort(w))}`;
+}
+// Mobiel: tab wisselen. Breed: beide panelen staan er altijd.
+function showHelft(form, h) {
+  const box = form.querySelector('.helften');
+  box.dataset.actief = h;
+  box.querySelectorAll('[role=tab]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.h === String(h))));
+  box.querySelector('.tabs').scrollIntoView({ block: 'nearest' });
+}
+// Automatisch door naar de 2e helft (alleen mobiel): zodra elk doelpunt van de 1e helft een scorer heeft, na 1,5 seconde.
+// Een aanraking of focus in de 1e helft annuleert dat; er is nooit een sprong terug en hij springt hooguit één keer.
+let sprong = null;
+function armSprong(form) {
+  if (form.dataset.sprong || !matchMedia('(max-width: 699px)').matches) return;
+  const p1 = form.querySelector('.helft[data-h="1"]'), doors = [...p1.querySelectorAll('[data-goal] [name=door]')];
+  if (!doors.length || doors.some((d) => !d.value)) return;
+  const stop = () => { clearTimeout(sprong); p1.removeEventListener('pointerdown', stop); p1.removeEventListener('focusin', stop); };
+  stop();
+  sprong = setTimeout(() => {
+    stop();
+    if (!form.isConnected || form.dataset.sprong || form.querySelector('.helften').dataset.actief !== '1') return;
+    form.dataset.sprong = 'klaar'; showHelft(form, 2);
+  }, 1500);
+  setTimeout(() => { p1.addEventListener('pointerdown', stop); p1.addEventListener('focusin', stop); }); // pas na deze keuze luisteren
+}
+// Doelpuntrijen van één helft; prev: wat er al stond (scorer, assist, wisselbeurten).
+function goalRows(c, w, h, n, prev) {
+  let html = '';
+  for (let i = 0; i < Math.min(Math.max(n, 0), 30); i++) html += goalRow(c, w, h, i + 1, prev[i] ?? {});
+  return html || '<p class="muted small m0">Geen doelpunten voor ODC in deze helft.</p>';
+}
+// h = 0: een doelpunt zonder helft (blok "Helft nog kiezen"); dan knoppen om de helft te kiezen in plaats van de wisselbeurt.
+function goalRow(c, w, h, nr, g) {
   const ps = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach'), gs = c.members.filter((m) => m.role === 'gast');
   const opts = (cur) => [...ps, ...gs].map((m) => { const k = keyOfMember(m); return `<option value="${esc(k)}"${cur === k ? ' selected' : ''}>${esc(fullName(m))}</option>`; }).join('');
-  let html = '';
-  for (let i = 0; i < Math.min(Math.max(n, 0), 30); i++) {
-    const g = prev[i] ?? {};
-    html += `<div class="goal-row"><b>Doelpunt ${i + 1}</b><div class="field-row">
+  return `<div class="goal-row" ${h ? 'data-goal' : 'data-los="goal"'}><b>${h ? `Doelpunt ${nr}` : 'Doelpunt, helft onbekend'}</b><div class="field-row">
       <label>Gescoord door <select name="door"><option value="">Kies…</option>${opts(g.door)}<option value="eigen"${g.door === 'eigen' ? ' selected' : ''}>Eigen doelpunt tegenstander</option></select></label>
-      <label>Assist <select name="assist"><option value="">Geen / onbekend</option>${opts(g.assist)}</select></label></div></div>`;
-  }
-  return html || '<p class="muted small m0">Geen doelpunten voor ODC.</p>';
+      <label>Assist <select name="assist"><option value="">Geen / onbekend</option>${opts(g.assist)}</select></label></div>
+    ${h ? `<div data-keuze>${keuzeVelden(c, w, h, g)}</div>` : zetKnoppen}</div>`;
 }
-// Eén kaart: speler (of gastplek) en geel of rood.
-function cardRow(c, k = {}) {
+const zetKnoppen = `<div class="zet">${[1, 2].map((h) => `<button type="button" class="btn ghost sm" data-action="helft-zet" data-h="${h}">Naar ${helftNaam(h)}</button>`).join('')}</div>`;
+// Wisselbeurt kiezen, alleen als de scorer of aangever in deze helft in twee linies stond (definitieve opstelling). Geen standaardkeuze.
+function keuzeVelden(c, w, h, g) {
+  const periodes = c.lu.team[w.id]?.periodes;
+  const veld = (key, name, label, cur) => {
+    const r = liniesVanSpeler(periodes, key === 'eigen' ? null : key, h);
+    return r.keuze ? `<label>${label} <select name="${name}"><option value="">Kies…</option>${r.opties.map((o) => `<option value="${o.periode}"${cur === o.periode ? ' selected' : ''}>${PERIODES[o.periode]}, ${LINIE_NAAM[o.linie]}</option>`).join('')}</select>
+      <small class="muted">Stond in deze helft in twee linies</small></label>` : '';
+  };
+  const html = veld(g.door, 'periode', 'Wisselbeurt scorer', g.periode) + veld(g.assist, 'assist_periode', 'Wisselbeurt assist', g.assistPeriode);
+  return html ? `<div class="field-row">${html}</div>` : '';
+}
+// Wat er in een helft (of het hele formulier) staat; periode leeg = '' als er wel een keuzeveld is.
+const optNum = (r, n) => { const s = r.querySelector(`[name=${n}]`); return s ? (s.value === '' ? '' : Number(s.value)) : null; };
+const readGoal = (r) => ({ door: r.querySelector('[name=door]').value, assist: r.querySelector('[name=assist]').value, periode: optNum(r, 'periode'), assistPeriode: optNum(r, 'assist_periode') });
+const readGoals = (box) => [...box.querySelectorAll('[data-goal]')].map(readGoal);
+const readCards = (box) => [...box.querySelectorAll('[data-cards] .card-row')].map((r) => ({ speler: r.querySelector('[name=kaart_speler]').value, kleur: r.querySelector('[name=kaart_kleur]').value }));
+// Eén kaart: speler (of gastplek) en geel of rood. los: kaart zonder helft (blok "Helft nog kiezen").
+function cardRow(c, k = {}, los = false) {
   const ms = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach' || m.role === 'gast');
-  return `<div class="field-row card-row">
+  const row = `<div class="field-row card-row">
     <label>Speler <select name="kaart_speler"><option value="">Kies…</option>${ms.map((m) => { const key = keyOfMember(m); return `<option value="${esc(key)}"${k.speler === key ? ' selected' : ''}>${esc(fullName(m))}</option>`; }).join('')}</select></label>
     <label>Kaart <select name="kaart_kleur"><option value="geel">Geel</option><option value="rood"${k.kleur === 'rood' ? ' selected' : ''}>Rood</option></select></label>
     <button type="button" class="btn ghost sm" data-action="card-del" aria-label="Kaart weghalen">${icon('x')}</button></div>`;
+  return los ? `<div class="goal-row" data-los="card"><b>Kaart, helft onbekend</b>${row}${zetKnoppen}</div>` : row;
+}
+// Regel uit "Helft nog kiezen" naar een helft.
+function helftZet(el) {
+  const row = el.closest('[data-los]'), form = el.closest('form'), h = Number(el.dataset.h), c = ctx();
+  const panel = form.querySelector(`.helft[data-h="${h}"]`), w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id);
+  if (row.dataset.los === 'goal') {
+    const prev = [...readGoals(panel), { door: row.querySelector('[name=door]').value, assist: row.querySelector('[name=assist]').value }];
+    panel.querySelector('[name=voor_h]').value = prev.length;
+    panel.querySelector('[data-goals]').innerHTML = goalRows(c, w, h, prev.length, prev);
+  } else panel.querySelector('[data-cards]').insertAdjacentHTML('beforeend', cardRow(c, { speler: row.querySelector('[name=kaart_speler]').value, kleur: row.querySelector('[name=kaart_kleur]').value }));
+  row.remove(); kiesKlaar(form);
+  toast(`Naar de ${helftNaam(h)}`);
+}
+function kiesKlaar(form) {
+  const kies = form.querySelector('[data-kies]');
+  if (kies && !kies.querySelector('[data-los]')) kies.remove();
+  eindstand(form);
 }
 async function saveResult(form) {
-  const f = new FormData(form), w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id);
-  const voor = Number(f.get('voor')), tegen = Number(f.get('tegen'));
-  if (!Number.isInteger(voor) || !Number.isInteger(tegen) || voor < 0 || tegen < 0 || voor > 30 || tegen > 30) return formError(form, 'Vul een geldige eindstand in.');
-  const door = f.getAll('door'), assist = f.getAll('assist');
-  if (door.length !== voor) return formError(form, 'Vul bij elk doelpunt in wie scoorde.');
-  if (door.some((d) => !d)) return formError(form, 'Kies bij elk doelpunt wie scoorde.');
-  if (door.some((d, i) => d === 'eigen' && assist[i])) return formError(form, 'Een eigen doelpunt van de tegenstander heeft geen assist.');
-  if (door.some((d, i) => assist[i] && d === assist[i])) return formError(form, 'Scorer en assist kunnen niet dezelfde zijn.');
-  const ks = f.getAll('kaart_speler'), kl = f.getAll('kaart_kleur');
-  if (ks.some((k) => !k)) return formError(form, 'Kies bij elke kaart de speler, of haal de kaart weg.');
-  const per = (k, kleur) => ks.filter((x, i) => x === k && kl[i] === kleur).length;
-  if (ks.some((k) => per(k, 'geel') > 2 || per(k, 'rood') > 1)) return formError(form, 'Een speler kan per wedstrijd hoogstens 2 gele en 1 rode kaart krijgen.');
+  const w = state.demo.wedstrijden.find((x) => x.id === form.dataset.id), tegenNaam = tegenKort(w);
+  if (form.querySelector('[data-kies] [data-los]')) return formError(form, 'Kies eerst bij elk doelpunt en elke kaart onder "Helft nog kiezen" de helft.');
+  const goals = [], kaarten = []; let voor = 0, tegen = 0, tegenH1 = 0;
+  for (const h of [1, 2]) {
+    const p = form.querySelector(`.helft[data-h="${h}"]`), vh = p.querySelector('[name=voor_h]').value, th = p.querySelector('[name=tegen_h]').value;
+    const geldig = (x) => x !== '' && Number.isInteger(Number(x)) && Number(x) >= 0 && Number(x) <= 30;
+    if (!geldig(vh)) return formError(form, `Vul in de ${helftNaam(h)} in hoeveel doelpunten ODC maakte.`);
+    if (!geldig(th)) return formError(form, `Vul in de ${helftNaam(h)} in hoeveel doelpunten ${tegenNaam} maakte.`);
+    voor += Number(vh); tegen += Number(th); if (h === 1) tegenH1 = Number(th);
+    goals.push(...readGoals(p).map((g) => ({ ...g, helft: h })));
+    kaarten.push(...readCards(p).map((k) => ({ ...k, helft: h })));
+  }
+  if (voor > 30 || tegen > 30) return formError(form, 'Vul een geldige eindstand in.');
+  if (goals.length !== voor) return formError(form, 'Vul bij elk doelpunt in wie scoorde.');
+  if (goals.some((g) => !g.door)) return formError(form, 'Kies bij elk doelpunt wie scoorde.');
+  if (goals.some((g) => g.door === 'eigen' && g.assist)) return formError(form, 'Een eigen doelpunt van de tegenstander heeft geen assist.');
+  if (goals.some((g) => g.assist && g.door === g.assist)) return formError(form, 'Scorer en assist kunnen niet dezelfde zijn.');
+  if (goals.some((g) => g.periode === '' || g.assistPeriode === '')) return formError(form, 'Kies bij elk doelpunt de wisselbeurt waar dat gevraagd wordt: die speler stond in die helft in twee linies.');
+  if (kaarten.some((k) => !k.speler)) return formError(form, 'Kies bij elke kaart de speler, of haal de kaart weg.');
+  const per = (s, kleur) => kaarten.filter((k) => k.speler === s && k.kleur === kleur).length;
+  if (kaarten.some((k) => per(k.speler, 'geel') > 2 || per(k.speler, 'rood') > 1)) return formError(form, 'Een speler kan per wedstrijd hoogstens 2 gele en 1 rode kaart krijgen.');
   formError(form);
-  const goals = door.map((d, i) => ({ door: d === 'eigen' ? null : idOfKey(d), assist: assist[i] ? idOfKey(assist[i]) : null }));
-  const kaarten = ks.map((k, i) => ({ speler: idOfKey(k), kleur: kl[i] }));
-  const prev = w.status === 'gespeeld' ? { p_wedstrijd: w.id, p_voor: w.voor, p_tegen: w.tegen,
-    p_goals: w.goals.map((g) => ({ door: g.door === 'eigen' ? null : idOfKey(g.door), assist: g.assist ? idOfKey(g.assist) : null })),
-    p_kaarten: (w.kaarten ?? []).map((k) => ({ speler: idOfKey(k.speler), kleur: k.kleur })) } : null;
+  const goalOut = (g) => ({ door: g.door === 'eigen' ? null : idOfKey(g.door), assist: g.assist ? idOfKey(g.assist) : null, helft: g.helft ?? null, periode: g.periode ?? null, assist_periode: g.assistPeriode ?? null });
+  const cardOut = (k) => ({ speler: idOfKey(k.speler), kleur: k.kleur, helft: k.helft ?? null });
+  const p = { p_wedstrijd: w.id, p_voor: voor, p_tegen: tegen, p_goals: goals.map(goalOut), p_kaarten: kaarten.map(cardOut), p_tegen_h1: tegenH1 };
+  // herstel voor Don Carlo: de uitslag zoals die was, met helften en wisselbeurten
+  const prev = w.status === 'gespeeld' ? { p_wedstrijd: w.id, p_voor: w.voor, p_tegen: w.tegen, p_goals: w.goals.map(goalOut), p_kaarten: (w.kaarten ?? []).map(cardOut), p_tegen_h1: w.tegenH1 ?? null } : null;
   const btnRect = form.querySelector('[type=submit]').getBoundingClientRect();
-  const ok = await busy(form.querySelector('[type=submit]'), async () => {
-    must(await sb.rpc('set_match_result', { p_wedstrijd: w.id, p_voor: voor, p_tegen: tegen, p_goals: goals, p_kaarten: kaarten })); return true;
-  });
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('set_match_result', p)); return true; });
   if (!ok) return;
   if (form.dataset.dc) await dcDone('uitslag_odc', `${w.thuis} – ${w.uit}: ODC ${voor}, tegenstander ${tegen}, ${goals.length} doelpunt${goals.length === 1 ? '' : 'en'}, ${kaarten.length} kaart${kaarten.length === 1 ? '' : 'en'}`,
     async () => must(await (prev ? sb.rpc('set_match_result', prev) : sb.rpc('clear_match_result', { p_wedstrijd: w.id }))));
@@ -1813,11 +1921,13 @@ function onInput(e) {
   const el = e.target;
   if (el.classList.contains('invalid')) fieldError(el, ''); // foutmelding weg zodra je weer typt
   if (el.dataset.input === 'dc') { state.dc.tekst = el.value; return; }
-  if (el.form?.dataset.form === 'result' && el.name === 'voor') {
-    // doelpuntregels volgen de eigen score; wat al was ingevuld blijft staan
-    const box = el.form.querySelector('[data-goals]');
-    const prev = [...box.querySelectorAll('.goal-row')].map((r) => ({ door: r.querySelector('[name=door]').value, assist: r.querySelector('[name=assist]').value }));
-    box.innerHTML = goalRows(ctx(), Number(el.value) || 0, prev);
+  if (el.form?.dataset.form === 'result' && (el.name === 'voor_h' || el.name === 'tegen_h')) {
+    // doelpuntregels van die helft volgen de eigen score; wat al was ingevuld blijft staan
+    if (el.name === 'voor_h') {
+      const p = el.closest('.helft'), box = p.querySelector('[data-goals]');
+      box.innerHTML = goalRows(ctx(), state.demo.wedstrijden.find((x) => x.id === el.form.dataset.id), Number(p.dataset.h), Number(el.value) || 0, readGoals(box));
+    }
+    eindstand(el.form);
     return;
   }
   if (el.dataset.input === 'admin-search') {
@@ -1837,6 +1947,13 @@ function onInput(e) {
 
 async function onChange(e) {
   const el = e.target;
+  if (el.form?.dataset.form === 'result' && (el.name === 'door' || el.name === 'assist') && el.closest('[data-goal]')) {
+    // andere scorer of aangever: de wisselbeurtkeuze van die rij opnieuw bepalen; daarna eventueel door naar de 2e helft
+    const row = el.closest('[data-goal]'), h = Number(el.closest('.helft').dataset.h), g = readGoal(row);
+    row.querySelector('[data-keuze]').innerHTML = keuzeVelden(ctx(), state.demo.wedstrijden.find((x) => x.id === el.form.dataset.id), h, { ...g, periode: g.periode === '' ? null : g.periode, assistPeriode: g.assistPeriode === '' ? null : g.assistPeriode });
+    if (h === 1 && el.name === 'door') armSprong(el.form);
+    return;
+  }
   if (el.dataset.change === 'lu-gast') {
     const key = el.closest('[data-lu]').dataset.lu, gn = { ...lineupGasten(ctx(), key) }, v = el.value.trim();
     if (v) gn[el.dataset.key] = v; else delete gn[el.dataset.key];
