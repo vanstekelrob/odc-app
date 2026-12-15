@@ -231,6 +231,7 @@ function matchCard(c, id, tab = '') {
         ${w.motm.winnaars.length ? h2('Man of the Match') : ''}<div class="list">${w.motm.winnaars.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${icon('star')}</div>`).join('')}</div>` : ''}
       ${w.rijders.length ? `${h2('Rijden')}<div class="list">${w.rijders.map((k) => `<div class="row static">${av(c, k)}<span class="grow name">${esc(nm(c, k))}</span>${k === c.meKey ? badge('blue', 'Jij') : ''}</div>`).join('')}</div>` : ''}
       ${editBar(c, `${w.datum <= c.today && !w.afgelast ? `<button class="btn primary sm" data-action="result-open" data-id="${w.id}">${icon('edit')}${gespeeld ? 'Uitslag wijzigen' : 'Uitslag invullen'}</button>` : ''}
+        ${gespeeld ? `<button class="btn ghost sm" data-action="spel-open" data-id="${w.id}">${icon('target')}Fantasy en ODCorito${w.spel ? ` ${badge('red', 'aangepast')}` : ''}</button>` : ''}
         ${w.odcThuis ? '' : `<button class="btn ghost sm" data-action="drivers-open" data-id="${w.id}">${icon('car')}Rijders kiezen</button>`}
         ${w.start ? `<button class="btn ghost sm" data-action="match-edit" data-id="${w.id}">${icon('edit')}Wijzigen of verplaatsen</button>
         ${gespeeld ? '' : `<button class="btn ghost sm" data-action="match-cancel" data-id="${w.id}">${w.afgelast ? 'Toch laten doorgaan' : 'Afgelasten'}</button>`}` : ''}`)}`;

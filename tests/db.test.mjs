@@ -632,6 +632,52 @@ await user(B, `select match_cancel('w3', true)`);
 assert.equal((await db.query(`select count(*)::int n from motm_rounds where wedstrijd_id = 'w3'`)).rows[0].n, 0, 'afgelast: oude stemming weg');
 await user(B, `select match_cancel('w3', false)`);
 
+// ── Fantasy en ODCorito: aangepaste lijst per wedstrijd (Rob 2026-12-15); de gewone registratie blijft ongemoeid ──
+await user(B, `select set_match_result('w1', 1, 3, $1, $2, 1)`, [goals([{ door: mA, assist: mC, helft: 1 }]), JSON.stringify([{ speler: mC, kleur: 'geel', helft: 2 }])]);
+const gewoon = async () => JSON.stringify((await db.query(`select (select json_agg(g order by nr) from match_goals g where wedstrijd_id = 'w1') g,
+  (select json_agg(c order by nr) from match_cards c where wedstrijd_id = 'w1') c, (select json_agg(f order by id) from fines f where wedstrijd_id = 'w1') f,
+  (select row_to_json(r) from match_results r where wedstrijd_id = 'w1') r`)).rows[0]);
+const voorSpel = await gewoon();
+const sp = (arr) => JSON.stringify(arr), spZet = (wie, w, arr) => user(wie, `select set_spel_correctie($1, $2)`, [w, sp(arr)]);
+const lijst = [{ soort: 'doelpunt', speler: mC, linie: 'A', helft: 1 }, { soort: 'assist', speler: mA, linie: 'M', helft: 1, doel_nr: 1 }, { soort: 'kaart', speler: mC, kleur: 'geel', helft: 2 }];
+await fails(spZet(C, 'w1', lijst), /alleen voor spelercoach/);
+await fails(user(B, `insert into spel_correcties (wedstrijd_id) values ('w1')`), /permission denied/);
+await fails(user(B, `insert into spel_acties (wedstrijd_id, nr, soort, member_id) values ('w1', 1, 'kaart', $1)`, [mA]), /permission denied/);
+await fails(spZet(B, 'w9', lijst), /nog geen uitslag/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: gast, linie: 'A' }]), /alleen spelers en spelercoaches/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mE, linie: 'A' }]), /alleen spelers en spelercoaches/); // trainer
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mD, linie: 'A' }]), /alleen spelers en spelercoaches/); // coach
+await fails(spZet(B, 'w1', [{ soort: 'assist', speler: mA, linie: 'M', doel_nr: 2 }]), /hoort bij een doelpunt/);
+await fails(spZet(B, 'w1', [{ soort: 'kaart', speler: mA, kleur: 'geel' }, { soort: 'assist', speler: mC, linie: 'M', doel_nr: 1 }]), /hoort bij een doelpunt/); // nr 1 is een kaart
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'A' }, { soort: 'assist', speler: mA, linie: 'A', doel_nr: 1 }]), /niet dezelfde/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA }]), /linie in/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'X' }]), /ongeldige linie/);
+await fails(spZet(B, 'w1', [{ soort: 'kaart', speler: mA, kleur: 'geel', linie: 'A' }]), /geen linie/);
+await fails(spZet(B, 'w1', [{ soort: 'kaart', speler: mA }]), /geel of rood/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: mA, linie: 'A', kleur: 'rood' }]), /alleen een kaart/);
+await fails(spZet(B, 'w1', [{ soort: 'boete', speler: mA }]), /doelpunt, assist of kaart/);
+await fails(spZet(B, 'w1', [{ soort: 'doelpunt', speler: 'kapot', linie: 'A' }]), /ongeldige regel/);
+await fails(spZet(B, 'w1', Array.from({ length: 61 }, () => ({ soort: 'kaart', speler: mA, kleur: 'geel' }))), /ongeldige lijst/);
+await spZet(E, 'w1', lijst); // de trainer is staf
+assert.deepEqual((await user(C, `select nr, soort, member_id, linie, helft, doel_nr, kleur from spel_acties where wedstrijd_id = 'w1' order by nr`)).map(Object.values),
+  [[1, 'doelpunt', mC, 'A', 1, null, null], [2, 'assist', mA, 'M', 1, 1, null], [3, 'kaart', mC, null, 2, null, 'geel']], 'iedereen leest de lijst');
+assert.equal((await user(C, `select updated_by from spel_correcties where wedstrijd_id = 'w1'`))[0].updated_by, mE, 'wie het aanpaste');
+assert.equal(await gewoon(), voorSpel, 'uitslag, doelpunten, kaarten en boetes blijven ongemoeid');
+await spZet(B, 'w1', [{ soort: 'assist', speler: mC, linie: 'V', doel_nr: null }]); // assist bij een doelpunt van een gastplek
+assert.equal((await user(C, `select count(*)::int n from spel_acties where wedstrijd_id = 'w1'`))[0].n, 1, 'vervangt de hele lijst');
+await fails(user(C, `select clear_spel_correctie('w1')`), /alleen voor spelercoach/);
+await user(B, `select clear_spel_correctie('w1')`);
+assert.equal((await user(C, `select count(*)::int n from spel_acties`))[0].n, 0, 'terug naar gewone registratie');
+await fails(user(B, `select clear_spel_correctie('w1')`), /niets aangepast/);
+await spZet(B, 'w1', lijst);
+await user(B, `select clear_match_result('w1')`);
+assert.equal((await db.query(`select (select count(*) from spel_correcties) + (select count(*) from spel_acties) n`)).rows[0].n, 0, 'uitslag weg: lijst weg');
+await user(B, `select set_match_result('w1', 0, 3, '[]')`);
+await spZet(B, 'w2', [{ soort: 'kaart', speler: mA, kleur: 'rood' }]); // blijft staan tot het nieuwe seizoen
+assert.deepEqual((await db.query(`select action from audit_log where action like 'spel_correctie%' order by id`)).rows.map((r) => r.action),
+  ['spel_correctie', 'spel_correctie', 'spel_correctie_weg', 'spel_correctie', 'spel_correctie'], 'logboek');
+assert.equal((await user(X, `select * from spel_acties`)).length, 0, 'geen teamlid ziet niets');
+
 // ── Rijschema: coach/trainer kiest rijders bij een uitwedstrijd, iedereen leest ──
 await fails(user(C, `select set_match_drivers('w8', $1)`, [[mA]]), /alleen voor spelercoach/);
 await fails(user(B, `select set_match_drivers('w1', $1)`, [[mA]]), /alleen voor uitwedstrijden/);
@@ -654,7 +700,8 @@ assert.equal((await db.query(`select must_change_password m from members where i
 // ── Nieuw seizoen: alleen admin, met bevestiging; alles van het seizoen weg, accounts en boetelijst blijven ──
 const telSeizoen = async () => (await db.query(`select (select count(*) from fines) + (select count(*) from matches) + (select count(*) from league_matches)
   + (select count(*) from match_results) + (select count(*) from activities) + (select count(*) from polls) + (select count(*) from crates)
-  + (select count(*) from stat_corrections) + (select count(*) from attendance) + (select count(*) from motm_rounds) + (select count(*) from motm_votes) + (select count(*) from match_drivers) n`)).rows[0].n;
+  + (select count(*) from stat_corrections) + (select count(*) from attendance) + (select count(*) from motm_rounds) + (select count(*) from motm_votes) + (select count(*) from match_drivers)
+  + (select count(*) from spel_correcties) + (select count(*) from spel_acties) n`)).rows[0].n;
 assert.ok(Number(await telSeizoen()) > 0, 'er staat seizoensdata in');
 const ledenVoor = (await db.query(`select count(*)::int n from members`)).rows[0].n;
 await fails(user(C, `select season_reset('nieuw seizoen')`), /alleen voor admins/);

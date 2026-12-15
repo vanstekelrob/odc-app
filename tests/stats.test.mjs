@@ -167,3 +167,27 @@ console.log('stats.test wisselbeurten (dev): alles goed');
   assert.deepEqual(Object.keys(SD.LINIE_VAN_PLEK).sort(), ['CVL', 'CVR', 'K', 'LA', 'LB', 'MC', 'ML', 'MR', 'RA', 'RB', 'SP'], 'alle plekken van de 4-3-3');
 }
 console.log('stats.test ruststand en linies (dev): alles goed');
+
+// ── Dev-versie: Fantasy en ODCorito, afgeleide en opgeslagen lijst (Rob 2026-12-15) ──
+{
+  const P = [{ K: 'k', CVL: 'a', MC: 'b' }, { K: 'k', SP: 'a' }, null, null];
+  const w = { status: 'gespeeld', goals: [
+    { door: 'a', assist: 'b', helft: 1, periode: 1, assistPeriode: null }, // a koos Wissel 1 (Aanval); b alleen Begin in het veld: Middenveld
+    { door: 'a', assist: null, helft: 1, periode: null }, // keuze open: linie ontbreekt
+    { door: 'gast:1', assist: 'k', helft: 2 }, // gastplek scoort: telt niet, de assist wel
+    { door: 'eigen', assist: null, helft: 2 }, // eigen doelpunt tegenstander: telt niet
+    { door: 'x', assist: null }, // oude uitslag zonder helft, x stond niet in de opstelling
+  ], kaarten: [{ speler: 'b', kleur: 'geel', helft: 2 }, { speler: 'gast:1', kleur: 'rood', helft: 1 }] };
+  assert.deepEqual(SD.spelActies(w, P), [
+    { soort: 'doelpunt', speler: 'a', linie: 'A', helft: 1, doel: null, kleur: null },
+    { soort: 'assist', speler: 'b', linie: 'M', helft: 1, doel: 1, kleur: null },
+    { soort: 'doelpunt', speler: 'a', linie: null, helft: 1, doel: null, kleur: null },
+    { soort: 'assist', speler: 'k', linie: 'K', helft: 2, doel: null, kleur: null },
+    { soort: 'doelpunt', speler: 'x', linie: null, helft: null, doel: null, kleur: null },
+    { soort: 'kaart', speler: 'b', linie: null, helft: 2, doel: null, kleur: 'geel' },
+  ], 'afgeleid uit uitslag en opstelling');
+  assert.equal(SD.spelActies(w, null).filter((r) => r.linie).length, 0, 'zonder opstelling: alle linies ontbreken');
+  const eigen = [{ soort: 'doelpunt', speler: 'x', linie: 'V', helft: 2, doel: null, kleur: null }];
+  assert.deepEqual(SD.spelActies({ ...w, spel: { acties: eigen } }, P), eigen, 'opgeslagen lijst gaat voor');
+}
+console.log('stats.test spelActies (dev): alles goed');

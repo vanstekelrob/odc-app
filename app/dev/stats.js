@@ -221,6 +221,22 @@ export function linieVan(periodes, key, helft, periode) {
   if (periode == null) return liniesVanSpeler(periodes, key, helft).linie;
   return periodes && key && !isGast(key) ? LINIE_VAN_PLEK[plekVan(periodAt(periodes, periode), key)] ?? null : null;
 }
+
+// Fantasy en ODCorito: doelpunten, assists en kaarten met speler, linie en helft. Een opgeslagen lijst van de staf (w.spel) gaat voor;
+// anders afgeleid uit de uitslag en de definitieve opstelling. Gastplekken en eigen doelpunten van de tegenstander doen niet mee,
+// een assist bij een doelpunt van een gastplek wel (doel leeg). doel = nr (1, 2, ...) van het doelpunt in deze lijst.
+// linie leeg = "linie ontbreekt": telt pas mee als de staf hem invult.
+export function spelActies(w, periodes) {
+  if (w.spel) return w.spel.acties;
+  const out = [], rij = (soort, speler, linie, helft, doel = null, kleur = null) => ({ soort, speler, linie, helft: helft ?? null, doel, kleur });
+  for (const g of w.goals) {
+    let doel = null;
+    if (g.door && g.door !== 'eigen' && !isGast(g.door)) { out.push(rij('doelpunt', g.door, linieVan(periodes, g.door, g.helft, g.periode), g.helft)); doel = out.length; }
+    if (g.assist && !isGast(g.assist) && g.door !== 'eigen') out.push(rij('assist', g.assist, linieVan(periodes, g.assist, g.helft, g.assistPeriode), g.helft, doel));
+  }
+  for (const k of w.kaarten ?? []) if (!isGast(k.speler)) out.push(rij('kaart', k.speler, null, k.helft, null, k.kleur));
+  return out;
+}
 // Voorkeursposities (8 keuzes) en de plekken van de 4-3-3 die ze vullen.
 export const POSITIES = [['K', 'Keeper'], ['LA', 'Linksachter'], ['CV', 'Centrale verdediger'], ['RA', 'Rechtsachter'],
   ['M', 'Middenvelder'], ['LB', 'Linksbuiten'], ['SP', 'Spits'], ['RB', 'Rechtsbuiten']];

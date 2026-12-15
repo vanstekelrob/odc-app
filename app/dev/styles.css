@@ -548,6 +548,9 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .zet { display: flex; gap: 8px; flex-wrap: wrap; }
 .zet .btn { flex: 1 1 auto; }
 .eindstand { margin: 0; }
+.spel-knop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.spel-row.mist { border-left: 3px solid var(--red); padding-left: 10px; }
+.mist-txt { color: var(--red); font-weight: 600; }
 @media (min-width: 700px) {
   dialog#sheet:has(.helften) { max-width: 920px; }
   .helften { grid-template-columns: 1fr 1fr; column-gap: 24px; }

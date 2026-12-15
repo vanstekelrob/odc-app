@@ -7,7 +7,7 @@ import { fullName, avatarLetters } from './names.js';
 import { esc, icon, dShort, euro2 } from './html.js';
 import { BASIS } from './basis.js';
 import { KS_BAK, ksKlok, sectionRoute, portaal, meer, notifications, resolveHome, widgetChoices, WIDGETS, lineupDraft, lineupGasten, freshLineup, luPer, PERIODES, attendanceSheet, toepSettings, toepJoinSheet, dartsUitSheet, dartsNamen } from './pages.js';
-import { periodAt, moveInLineup, POSITIES, standings, ruststand, liniesVanSpeler, PERIODES_IN_HELFT, LINIE_NAAM } from './stats.js';
+import { periodAt, moveInLineup, POSITIES, standings, ruststand, liniesVanSpeler, spelActies, LINIE_NAAM } from './stats.js';
 import * as T from './toep.js';
 import * as DT from './darts.js';
 import { planFor, contextFor, FINE_ROLES } from './doncarlo.js';
@@ -213,7 +213,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers, spins] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers, spins, spelCorr, spelActs] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -241,6 +241,8 @@ async function loadCore() {
     sb.from('motm_votes').select('wedstrijd_id,keuze').then(must), // RLS: alleen je eigen stem
     sb.from('match_drivers').select('wedstrijd_id,member_id').then(must),
     sb.from('krat_spins').select('member_id,bijnaam,aantal').order('id', { ascending: false }).limit(8).then(must),
+    sb.from('spel_correcties').select('wedstrijd_id,updated_by,updated_at').then(must),
+    sb.from('spel_acties').select('wedstrijd_id,nr,soort,member_id,linie,helft,doel_nr,kleur').order('nr').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -256,6 +258,7 @@ async function loadCore() {
   applyAttendance(attendance);
   applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
+  applySpel(spelCorr, spelActs);
   const mk = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.kratspins = spins.map((r) => ({ ...r, speler: mk.get(r.member_id) })).filter((r) => r.speler);
   applyMotm(motmRounds, motmMine);
@@ -703,6 +706,8 @@ const LOG_TEXT = {
   rijders: (a, _t, d) => `${a} koos ${d.aantal} rijder(s) voor de wedstrijd ${wNaam(d.wedstrijd)}`,
   uitslag_gewist: (a, _t, d) => `${a} wiste de uitslag van de wedstrijd ${wNaam(d.wedstrijd)}`,
   uitslag: (a, _t, d) => `${a} vulde de uitslag in van de wedstrijd ${wNaam(d.wedstrijd)}: ${d.voor}-${d.tegen} (ODC eerst)`,
+  spel_correctie: (a, _t, d) => `${a} paste Fantasy en ODCorito aan voor de wedstrijd ${wNaam(d.wedstrijd)} (${d.regels} regels)`,
+  spel_correctie_weg: (a, _t, d) => `${a} zette Fantasy en ODCorito voor de wedstrijd ${wNaam(d.wedstrijd)} terug naar de gewone registratie`,
   correctie: (a, t, d) => `${a} corrigeerde de ${{ goals: 'goals', assists: 'assists', geel: 'gele kaarten', rood: 'rode kaarten' }[d.soort] ?? d.soort} van ${t} met ${d.delta > 0 ? '+1' : '−1'}`,
   opstelling_definitief: (a, _t, d) => `${a} maakte de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} definitief`,
   opstelling_concept: (a, _t, d) => `${a} zette de opstelling voor de wedstrijd ${wNaam(d.wedstrijd)} terug naar concept`,
@@ -1191,7 +1196,7 @@ function toMatch(r) {
   const odc = state.demo.odc, tijd = r.tijd?.slice(0, 5) ?? null;
   return { id: r.id, datum: r.datum, tijd, start: new Date(`${r.datum}T${tijd ?? '23:59'}`).getTime(), tegenstander: r.tegenstander,
     odcThuis: r.thuis, thuis: r.thuis ? odc : r.tegenstander, uit: r.thuis ? r.tegenstander : odc, locatie: { naam: r.locatie ?? null }, afgelast: r.afgelast,
-    status: 'gepland', ronde: null, nr: null, selectie: [], basis: {}, wissels: [], goals: [], kaarten: [], tegenH1: null, rust: null, motm: { winnaars: [], stemmen: {} }, reacties: {}, rijders: [], gepubliceerd: false };
+    status: 'gepland', ronde: null, nr: null, selectie: [], basis: {}, wissels: [], goals: [], kaarten: [], tegenH1: null, rust: null, spel: null, motm: { winnaars: [], stemmen: {} }, reacties: {}, rijders: [], gepubliceerd: false };
 }
 
 // ── Opstellingen: in de database staan member-id's, in de app gebruikersnamen ('gast:N' voor gastplekken) ──
@@ -1243,6 +1248,16 @@ function applyCratesAndResults(crates, results, goals, corrections, cards) {
     w.rust = ruststand(w);
     // In de wedstrijdselectie (telt als "Wed."): wie Aanwezig zei, plus wie scoorde of een assist gaf.
     w.selectie = [...new Set([...Object.keys(w.reacties).filter((k) => w.reacties[k] === 'ja'), ...w.goals.flatMap((g) => [g.door, g.assist]).filter((k) => k && k !== 'eigen')])];
+  }
+}
+
+// Fantasy en ODCorito: de lijst die de staf apart opsloeg (anders null: dan geldt de afgeleide lijst, zie spelActies).
+function applySpel(corr, acties) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  for (const r of corr) {
+    const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id);
+    if (w) w.spel = { door: key.get(r.updated_by) ?? null, wanneer: r.updated_at, acties: acties.filter((a) => a.wedstrijd_id === r.wedstrijd_id)
+      .map((a) => ({ soort: a.soort, speler: key.get(a.member_id) ?? null, linie: a.linie, helft: a.helft, doel: a.doel_nr, kleur: a.kleur })) };
   }
 }
 
@@ -1518,6 +1533,9 @@ function openResultSheet(w, pre = null) {
       <p class="eindstand" data-eind></p>
       ${w.status === 'gespeeld' && !w.rust ? `<p class="muted small m0">Nu opgeslagen: ODC ${w.voor} – ${w.tegen} ${esc(tegen)}.${w.tegenH1 == null && w.tegen ? ' Vul per helft in hoeveel doelpunten de tegenstander maakte.' : ''}</p>` : ''}
       <p class="muted small m0">Een kaart geeft automatisch de boete Geel of Rood in de boetepot.</p>
+      <div class="spel-knop"><button type="button" class="btn ghost sm" data-action="spel-open" data-id="${esc(w.id)}"${w.status === 'gespeeld' ? '' : ' disabled'}>${icon('target')}Fantasy en ODCorito${w.spel ? ` ${AANGEPAST}` : ''}</button>
+        <span class="muted small">${w.status === 'gespeeld' ? 'Gaat uit van de opgeslagen uitslag.' : 'Kan als de uitslag is opgeslagen.'}</span></div>
+      ${w.spel ? '<p class="notice small m0">Fantasy en ODCorito zijn handmatig aangepast voor deze wedstrijd; controleer ze na het opslaan.</p>' : ''}
       <p class="error" data-error hidden></p>
       <button class="btn primary" type="submit">Opslaan</button>
     </form>
@@ -1649,6 +1667,113 @@ async function saveResult(form) {
     async () => must(await (prev ? sb.rpc('set_match_result', prev) : sb.rpc('clear_match_result', { p_wedstrijd: w.id }))));
   sheet.close(); await busy(null, refresh); toast('Uitslag opgeslagen');
   if (voor > tegen) FX.confetti(btnRect); // feest bij winst
+}
+
+// ── Fantasy en ODCorito (Rob 2026-12-15): één lijst met doelpunten, assists en kaarten, met speler, linie en helft ──
+// Standaard afgeleid uit de uitslag en de definitieve opstelling (spelActies); slaat de staf iets op, dan geldt die lijst voor
+// beide spellen. De gewone registratie blijft altijd ongemoeid. state.spel = { id, tab, rows, terug, dirty }; rid = vaste sleutel per regel.
+const AANGEPAST = '<span class="badge red">aangepast</span>';
+const lidNaam = (k) => { const m = state.members.find((x) => keyOfMember(x) === k); return m ? fullName(m) : k; };
+const SOORT_NAAM = { doelpunt: 'Doelpunt', assist: 'Assist', kaart: 'Kaart' };
+let spelRid = 0;
+function spelRows(acties) {
+  const rows = acties.map((a) => ({ rid: ++spelRid, soort: a.soort, speler: a.speler ?? '', linie: a.linie ?? null, helft: a.helft ?? null, doel: a.doel, kleur: a.kleur ?? null }));
+  for (const r of rows) r.doel = r.soort !== 'assist' ? '' : r.doel ? rows[r.doel - 1]?.rid ?? '' : 'gast';
+  return rows;
+}
+const spelBasis = (c, w) => spelActies({ ...w, spel: null }, c.lu.team[w.id]?.periodes);
+function openSpelSheet(w, terug = null) {
+  state.spel = { id: w.id, tab: 'fantasy', rows: spelRows(spelActies(w, ctx().lu.team[w.id]?.periodes)), terug, terugTop: sheet.scrollTop, dirty: false };
+  renderSpel();
+  sheet.scrollTop = 0;
+  if (!sheet.open) sheet.showModal();
+}
+function renderSpel() {
+  const c = ctx(), s = state.spel, w = c.D.wedstrijden.find((x) => x.id === s.id), top = sheet.scrollTop;
+  // "aangepast": regels die niet in de afgeleide lijst staan (soort, speler, linie, helft, kleur)
+  const sig = (r) => [r.soort, r.speler, r.linie ?? '', r.helft ?? '', r.kleur ?? ''].join('|');
+  const pool = spelBasis(c, w).map(sig), anders = new Set();
+  for (const r of s.rows) { const i = pool.indexOf(sig(r)); if (i < 0) anders.add(r.rid); else pool.splice(i, 1); }
+  const gelijk = !anders.size && !pool.length;
+  const ps = c.members.filter((m) => m.role === 'speler' || m.role === 'spelercoach');
+  const opt = (v, t, cur) => `<option value="${esc(v)}"${String(cur ?? '') === String(v) ? ' selected' : ''}>${esc(t)}</option>`;
+  const sel = (r, f, label, opts) => `<label>${label} <select data-spel="${f}" data-rid="${r.rid}">${opts}</select></label>`;
+  const spelerSel = (r) => sel(r, 'speler', 'Speler', `${opt('', 'Kies…', r.speler)}${ps.map((m) => opt(keyOfMember(m), fullName(m), r.speler)).join('')}${r.speler && !ps.some((m) => keyOfMember(m) === r.speler) ? opt(r.speler, lidNaam(r.speler), r.speler) : ''}`);
+  const linieSel = (r) => sel(r, 'linie', 'Linie', `${opt('', 'Linie ontbreekt', r.linie)}${Object.entries(LINIE_NAAM).map(([k, t]) => opt(k, t, r.linie)).join('')}`);
+  const doelen = s.rows.filter((r) => r.soort === 'doelpunt');
+  const nrVan = (r) => s.rows.filter((x) => x.soort === r.soort).indexOf(r) + 1;
+  const rij = (r, odc) => {
+    const mist = r.soort !== 'kaart' && !r.linie;
+    const velden = odc ? spelerSel(r) + linieSel(r) : [sel(r, 'soort', 'Soort', Object.entries(SOORT_NAAM).map(([k, t]) => opt(k, t, r.soort)).join('')), spelerSel(r),
+      r.soort === 'kaart' ? sel(r, 'kleur', 'Kaart', opt('geel', 'Geel', r.kleur) + opt('rood', 'Rood', r.kleur)) : linieSel(r),
+      sel(r, 'helft', 'Helft', opt('', 'Onbekend', r.helft) + opt(1, '1e helft', r.helft) + opt(2, '2e helft', r.helft)),
+      r.soort === 'assist' ? sel(r, 'doel', 'Bij doelpunt', `${opt('', 'Kies…', r.doel)}${doelen.map((d) => opt(d.rid, `Doelpunt ${nrVan(d)}${d.speler ? `: ${lidNaam(d.speler)}` : ''}`, r.doel)).join('')}${opt('gast', 'Doelpunt van een gastplek', r.doel)}`) : ''].join('');
+    return `<div class="goal-row spel-row${mist ? ' mist' : ''}"><div class="between"><b>${SOORT_NAAM[r.soort]} ${nrVan(r)}</b>
+        <span>${mist ? '<span class="mist-txt small">linie ontbreekt</span> ' : ''}${anders.has(r.rid) ? AANGEPAST : ''}
+        ${odc ? '' : `<button type="button" class="btn ghost sm" data-action="spel-del" data-rid="${r.rid}" aria-label="Regel weghalen">${icon('x')}</button>`}</span></div>
+      <div class="field-row">${velden}</div></div>`;
+  };
+  const odc = s.tab === 'odcorito', lijst = odc ? doelen : s.rows;
+  sheet.innerHTML = `<div class="sheet-body">
+    <div class="sheet-head">${s.terug ? `<button type="button" class="btn ghost sm" data-action="spel-terug" aria-label="Terug naar de uitslag">${icon('back')}</button>` : ''}
+      <div class="grow"><h2>Fantasy en ODCorito</h2><div class="muted small">${esc(w.odcThuis ? 'Thuis' : 'Uit')} tegen ${esc(tegenKort(w))} · ${esc(dShort(w.datum))}</div></div></div>
+    <p class="small m0">${w.spel ? `${AANGEPAST} Handmatig aangepast${w.spel.door ? ` door ${esc(lidNaam(w.spel.door))}` : ''} op ${esc(fmtDate(w.spel.wanneer))}.${gelijk ? ' Gelijk aan de gewone registratie.' : ''}`
+      : 'Gelijk aan de gewone registratie: afgeleid uit de uitslag en de definitieve opstelling. Er is niets apart opgeslagen.'}${s.dirty ? ' <b>Niet opgeslagen wijzigingen.</b>' : ''}</p>
+    ${c.lu.team[w.id] ? '' : '<p class="notice small m0">Er is geen definitieve opstelling voor deze wedstrijd, dus de linies ontbreken. Vul ze hier in.</p>'}
+    <div class="tabs" role="tablist" aria-label="Spel">${[['fantasy', 'Fantasy'], ['odcorito', 'ODCorito']].map(([k, t]) => `<button type="button" role="tab" aria-selected="${s.tab === k}" data-action="spel-tab" data-tab="${k}">${t}</button>`).join('')}</div>
+    <p class="muted small m0">${odc ? 'ODCorito kijkt per doelpunt naar de scorer en de linie in de wisselbeurt van dat doelpunt. Het is dezelfde lijst als bij Fantasy.'
+      : 'Alles wat telt voor Fantasy. Pas hier aan als de wedstrijd anders liep dan de opstelling (gemiste wissel, eerder weg, blessure). Een regel zonder linie telt pas mee als de linie is ingevuld.'}</p>
+    <form data-form="spel" novalidate>
+      <div>${lijst.map((r) => rij(r, odc)).join('') || `<p class="muted small m0">${odc ? 'Geen doelpunten van spelers.' : 'Nog geen regels.'}</p>`}</div>
+      ${odc ? '' : `<div class="zet">${Object.entries(SOORT_NAAM).map(([k, t]) => `<button type="button" class="btn ghost sm" data-action="spel-add" data-soort="${k}">${icon('plus')}${t}</button>`).join('')}</div>`}
+      <p class="error" data-error hidden></p>
+      <button class="btn primary" type="submit">Opslaan</button>
+    </form>
+    ${w.spel ? '<button class="btn ghost" data-action="spel-clear">Terug naar gewone registratie</button>' : ''}
+    <button class="btn link" data-action="${s.terug ? 'spel-terug' : 'sheet-close'}">${s.terug ? 'Terug naar de uitslag' : 'Sluiten'}</button></div>`;
+  sheet.scrollTop = top;
+}
+// Een veld in de lijst gewijzigd: de regel bijwerken en opnieuw tekenen.
+function spelChange(el) {
+  const s = state.spel, r = s.rows.find((x) => x.rid === Number(el.dataset.rid)), f = el.dataset.spel, v = el.value;
+  if (!r) return;
+  if (f === 'soort') {
+    if (r.soort === 'doelpunt' && v !== 'doelpunt') for (const a of s.rows) if (a.doel === r.rid) a.doel = '';
+    Object.assign(r, { soort: v, doel: '', kleur: v === 'kaart' ? 'geel' : null, linie: v === 'kaart' ? null : r.linie });
+  } else if (f === 'helft') r.helft = v ? Number(v) : null;
+  else if (f === 'doel') r.doel = v === '' || v === 'gast' ? v : Number(v);
+  else r[f] = v || (f === 'speler' ? '' : null);
+  s.dirty = true; renderSpel();
+}
+const SPEL_ACTIONS = {
+  'spel-open': (el) => openSpelSheet(state.demo.wedstrijden.find((x) => x.id === el.dataset.id), el.closest('#sheet') ? [...sheet.childNodes] : null),
+  'spel-tab': (el) => { state.spel.tab = el.dataset.tab; renderSpel(); },
+  'spel-add': (el) => { const k = el.dataset.soort; state.spel.rows.push({ rid: ++spelRid, soort: k, speler: '', linie: null, helft: null, doel: '', kleur: k === 'kaart' ? 'geel' : null }); state.spel.dirty = true; renderSpel(); sheet.scrollTop = sheet.scrollHeight; },
+  'spel-del': (el) => { const s = state.spel, rid = Number(el.dataset.rid); s.rows = s.rows.filter((r) => r.rid !== rid); for (const a of s.rows) if (a.doel === rid) a.doel = ''; s.dirty = true; renderSpel(); },
+  'spel-terug': () => { const s = state.spel; if (s.dirty && !confirm('Je wijzigingen voor Fantasy en ODCorito zijn niet opgeslagen. Toch terug?')) return; state.spel = null; sheet.replaceChildren(...s.terug); sheet.scrollTop = s.terugTop; },
+  'spel-clear': async (el) => {
+    if (!confirm('Terug naar de gewone registratie? De aangepaste lijst wordt verwijderd; daarna geldt weer wat uit de uitslag en de opstelling volgt.')) return;
+    const id = state.spel.id;
+    const ok = await busy(el, async () => { must(await sb.rpc('clear_spel_correctie', { p_wedstrijd: id })); return true; });
+    if (!ok) return;
+    state.spel = null; sheet.close(); await busy(null, refresh); toast('Terug naar de gewone registratie');
+  },
+};
+Object.assign(ACTIONS, SPEL_ACTIONS);
+async function saveSpel(form) {
+  const s = state.spel, rows = s.rows;
+  if (rows.length > 60) return formError(form, 'Hoogstens 60 regels.');
+  if (rows.some((r) => !r.speler)) return formError(form, 'Kies bij elke regel een speler.');
+  if (rows.some((r) => r.soort !== 'kaart' && !r.linie)) return formError(form, 'Vul bij elk doelpunt en elke assist de linie in (rood: linie ontbreekt).');
+  if (rows.some((r) => r.soort === 'assist' && !r.doel)) return formError(form, 'Kies bij elke assist bij welk doelpunt hij hoort.');
+  if (rows.some((r) => r.soort === 'assist' && rows.find((d) => d.rid === r.doel)?.speler === r.speler)) return formError(form, 'Scorer en assist kunnen niet dezelfde zijn.');
+  formError(form);
+  const nr = new Map(rows.map((r, i) => [r.rid, i + 1]));
+  const p = rows.map((r) => ({ soort: r.soort, speler: idOfKey(r.speler), linie: r.soort === 'kaart' ? null : r.linie, helft: r.helft,
+    doel_nr: r.soort === 'assist' && r.doel !== 'gast' ? nr.get(r.doel) : null, kleur: r.soort === 'kaart' ? r.kleur : null }));
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('set_spel_correctie', { p_wedstrijd: s.id, p_acties: p })); return true; });
+  if (!ok) return;
+  state.spel = null; sheet.close(); await busy(null, refresh); toast('Fantasy en ODCorito opgeslagen');
 }
 
 // Tikken: eerst een plek of speler kiezen, dan de tweede; slepen doet hetzelfde in één beweging.
@@ -1947,6 +2072,7 @@ function onInput(e) {
 
 async function onChange(e) {
   const el = e.target;
+  if (el.dataset.spel && state.spel) return spelChange(el);
   if (el.form?.dataset.form === 'result' && (el.name === 'door' || el.name === 'assist') && el.closest('[data-goal]')) {
     // andere scorer of aangever: de wisselbeurtkeuze van die rij opnieuw bepalen; daarna eventueel door naar de 2e helft
     const row = el.closest('[data-goal]'), h = Number(el.closest('.helft').dataset.h), g = readGoal(row);
@@ -2000,6 +2126,7 @@ async function onSubmit(e) {
   if (kind === 'league') return saveLeague(form);
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
+  if (kind === 'spel') return saveSpel(form);
   if (kind === 'fine') return saveFine(form);
   if (kind === 'finetype') return saveFineType(form);
   if (kind === 'toep-join') return toepJoin(form.naam.value);
