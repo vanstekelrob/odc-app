@@ -36,9 +36,9 @@ export function records(D) {
   return { bigWin, mostGoals, unbeaten: best, unbeatenEnd: bestEnd };
 }
 
-// Ranglijst met gedeelde plaatsen; nullen doen niet mee.
-export function ranking(counts) {
-  const rows = [...counts].filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+// Ranglijst met gedeelde plaatsen; nullen doen niet mee (behalve met nul = true, zoals bij ODCorito).
+export function ranking(counts, nul = false) {
+  const rows = [...counts].filter(([, n]) => nul || n > 0).sort((a, b) => b[1] - a[1]);
   let rank = 0, prev = null;
   return rows.map(([key, n], i) => { if (n !== prev) { rank = i + 1; prev = n; } return { key, n, rank }; });
 }
@@ -286,4 +286,66 @@ export function moveInLineup(veld, van, naar) {
   else if (van.key && naar.slot) { for (const s of Object.keys(v)) if (v[s] === van.key) delete v[s]; v[naar.slot] = van.key; }
   else if (van.slot && (naar.bench || naar.key)) delete v[van.slot];
   return v;
+}
+
+// ───────── ODCorito (Rob 2026-12-15): punten per wedstrijd en het seizoensklassement; niets opgeslagen, alles berekend ─────────
+export const ODC_EIND = { exact: 20, winnaar: 10, gelijk: 12 };
+export const ODC_RUST = { exact: 10, winnaar: 5, gelijk: 6 };
+export const ODC_TOP = { A: 4, M: 7, V: 12, K: 16 };
+// voorspeld en werkelijk als { voor, tegen } (ODC eerst). Onbekende uitkomst (bv. geen ruststand) geeft 0.
+export function uitkomstPunten(v, w, tabel) {
+  if (!v || !w) return 0;
+  if (v.voor === w.voor && v.tegen === w.tegen) return tabel.exact;
+  if (v.voor === v.tegen && w.voor === w.tegen) return tabel.gelijk;
+  return Math.sign(v.voor - v.tegen) === Math.sign(w.voor - w.tegen) ? tabel.winnaar : 0;
+}
+// Elk doelpunt van een gekozen topscorer, naar de linie van dat doelpunt (spelActies); onbekende linie = 0. Geen maximum.
+export const topPunten = (w, periodes, top) => spelActies(w, periodes)
+  .filter((a) => a.soort === 'doelpunt' && top.includes(a.speler)).reduce((n, a) => n + (ODC_TOP[a.linie] ?? 0), 0);
+
+// Seizoenshelften (Rob 2026-12-15): de 2e helft begint bij de eerste wedstrijd tegen een tegenstander die ODC dit seizoen
+// al trof; afgelaste wedstrijden tellen niet. Begin = aftrap (zonder aftraptijd: middernacht), zoals odc_helft_start in de database.
+export const odcStart = (w) => new Date(`${w.datum}T${w.tijd ?? '00:00'}`).getTime();
+export function odcHelftStart(D, h) {
+  const ws = D.wedstrijden.filter((w) => !w.afgelast).sort((a, b) => odcStart(a) - odcStart(b)), gehad = new Set();
+  if (h === 1) return ws.length ? odcStart(ws[0]) : null;
+  for (const w of ws) { const t = w.tegenstander.trim().toLowerCase(); if (gehad.has(t)) return odcStart(w); gehad.add(t); }
+  return null;
+}
+export const odcHelftVan = (D, w, h2 = odcHelftStart(D, 2)) => (h2 != null && odcStart(w) >= h2 ? 2 : 1);
+// De helft waarvoor je nu kiest: die van de eerstvolgende wedstrijd (null als er geen meer komt).
+export function odcHelftNu(D, nu) {
+  const volgende = D.wedstrijden.filter((w) => !w.afgelast && odcStart(w) > nu).sort((a, b) => odcStart(a) - odcStart(b))[0];
+  return volgende ? odcHelftVan(D, volgende) : null;
+}
+// De topscorers van deelnemer k die voor wedstrijd w tellen: de keuze voor die helft, als die vóór de aftrap gemaakt is.
+// D.odcTop = { [k]: { 1: { top: [3 sleutels], wanneer }, 2: ... } }
+export function odcTopVoor(D, k, w, h2 = odcHelftStart(D, 2)) {
+  const t = D.odcTop?.[k]?.[odcHelftVan(D, w, h2)];
+  return t && Date.parse(t.wanneer) < odcStart(w) ? t.top : null;
+}
+// vs = { voor, tegen, rustVoor, rustTegen } of null; top = de topscorers die voor deze wedstrijd tellen, of null.
+// Alleen gespeelde, niet afgelaste wedstrijden tellen; zonder voorspelling en zonder topscorers: null.
+export function odcoritoPunten(w, vs, periodes, top = null) {
+  if ((!vs && !top) || w.status !== 'gespeeld' || w.afgelast) return null;
+  const eind = vs ? uitkomstPunten(vs, w, ODC_EIND) : 0, rust = vs ? uitkomstPunten({ voor: vs.rustVoor, tegen: vs.rustTegen }, w.rust, ODC_RUST) : 0;
+  const tp = top ? topPunten(w, periodes, top) : 0;
+  return { eind, rust, top: tp, totaal: eind + rust + tp };
+}
+// Klassement: iedereen met minstens één (zichtbare) voorspelling voor een niet-afgelaste wedstrijd of een topscorerkeuze;
+// gelijke punten = zelfde plek. team = de definitieve opstellingen per wedstrijd ({ [id]: { periodes } }). perfect = exact goede einduitslagen.
+export function odcoritoStand(D, team = {}) {
+  const ws = D.wedstrijden.filter((x) => !x.afgelast), h2 = odcHelftStart(D, 2);
+  const keys = new Set([...Object.keys(D.odcTop ?? {}), ...ws.flatMap((w) => Object.keys(w.voorspellingen ?? {}))]);
+  const tot = new Map(), perfect = new Map();
+  for (const k of keys) {
+    tot.set(k, 0);
+    for (const w of ws) {
+      const p = odcoritoPunten(w, w.voorspellingen?.[k], team[w.id]?.periodes, odcTopVoor(D, k, w, h2));
+      if (!p) continue;
+      tot.set(k, tot.get(k) + p.totaal);
+      if (p.eind === ODC_EIND.exact) perfect.set(k, (perfect.get(k) ?? 0) + 1);
+    }
+  }
+  return ranking(tot, true).map((r) => ({ ...r, perfect: perfect.get(r.key) ?? 0 }));
 }

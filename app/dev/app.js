@@ -213,7 +213,7 @@ async function start() {
 }
 
 async function loadCore() {
-  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers, spins, spelCorr, spelActs] = await Promise.all([
+  const [team, members, prefs, attendance, activities, teamLineups, myLineup, crates, results, goals, corrections, reads, fineTypes, fines, cards, polls, pollVotes, pollCounts, matches, league, concepts, motmRounds, motmMine, drivers, spins, spelCorr, spelActs, odcRows, odcTops] = await Promise.all([
     sb.from('team').select('name').maybeSingle().then(must),
     sb.from('members').select(MEMBER_COLS).then(must),
     // Indeling is cosmetisch: lukt het laden niet, dan gewoon de standaardindeling.
@@ -243,6 +243,9 @@ async function loadCore() {
     sb.from('krat_spins').select('member_id,bijnaam,aantal').order('id', { ascending: false }).limit(8).then(must),
     sb.from('spel_correcties').select('wedstrijd_id,updated_by,updated_at').then(must),
     sb.from('spel_acties').select('wedstrijd_id,nr,soort,member_id,linie,helft,doel_nr,kleur').order('nr').then(must),
+    // RLS: voor de aftrap (of de start van de seizoenshelft) alleen je eigen keuzes, daarna die van iedereen
+    sb.from('odc_voorspellingen').select('member_id,wedstrijd_id,voor,tegen,rust_voor,rust_tegen,updated_at').then(must),
+    sb.from('odc_topscorers').select('member_id,helft,top1,top2,top3,gekozen_op').then(must),
   ]);
   state.read = new Set(reads.map((r) => r.note_id));
   state.team = team;
@@ -259,6 +262,7 @@ async function loadCore() {
   applyLineups(teamLineups, myLineup, concepts);
   applyCratesAndResults(crates, results, goals, corrections, cards);
   applySpel(spelCorr, spelActs);
+  applyOdc(odcRows, odcTops);
   const mk = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
   state.demo.kratspins = spins.map((r) => ({ ...r, speler: mk.get(r.member_id) })).filter((r) => r.speler);
   applyMotm(motmRounds, motmMine);
@@ -1261,6 +1265,20 @@ function applySpel(corr, acties) {
   }
 }
 
+// ODCorito: voorspellingen per wedstrijd en topscorers per seizoenshelft, per deelnemer (sleutel = gebruikersnaam).
+function applyOdc(rows, tops) {
+  const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
+  for (const r of rows) {
+    const w = state.demo.wedstrijden.find((x) => x.id === r.wedstrijd_id), k = key.get(r.member_id);
+    if (w && k) (w.voorspellingen ??= {})[k] = { voor: r.voor, tegen: r.tegen, rustVoor: r.rust_voor, rustTegen: r.rust_tegen, wanneer: r.updated_at };
+  }
+  state.demo.odcTop = {};
+  for (const r of tops) {
+    const k = key.get(r.member_id);
+    if (k) (state.demo.odcTop[k] ??= {})[r.helft] = { top: [r.top1, r.top2, r.top3].map((id) => key.get(id) ?? null), wanneer: r.gekozen_op };
+  }
+}
+
 // Man of the Match: winnaars komen pas na de 48 uur mee; van de stemmen alleen je eigen keuze.
 function applyMotm(rounds, mine) {
   const key = new Map(state.members.map((m) => [m.id, keyOfMember(m)]));
@@ -1759,7 +1777,36 @@ const SPEL_ACTIONS = {
     state.spel = null; sheet.close(); await busy(null, refresh); toast('Terug naar de gewone registratie');
   },
 };
-Object.assign(ACTIONS, SPEL_ACTIONS);
+Object.assign(ACTIONS, SPEL_ACTIONS, {
+  'odc-clear': async (el) => {
+    if (!confirm('Je voorspelling voor deze wedstrijd verwijderen?')) return;
+    const ok = await busy(el, async () => { must(await sb.rpc('clear_odc_voorspelling', { p_wedstrijd: el.dataset.id })); return true; });
+    if (ok) { await busy(null, refresh); toast('Voorspelling verwijderd'); }
+  },
+});
+// ODCorito: voorspelling opslaan; dezelfde regels als de database (die beslist, ook over de deadline).
+async function saveOdc(form) {
+  const f = new FormData(form), n = (k) => (f.get(k) === '' ? NaN : Number(f.get(k)));
+  const [voor, tegen, rv, rt] = ['voor', 'tegen', 'rust_voor', 'rust_tegen'].map(n);
+  const ok30 = (x) => Number.isInteger(x) && x >= 0 && x <= 30;
+  if (!ok30(voor) || !ok30(tegen)) return formError(form, 'Vul een geldige einduitslag in.');
+  if (!ok30(rv) || !ok30(rt)) return formError(form, 'Vul een geldige ruststand in.');
+  if (rv > voor || rt > tegen) return formError(form, 'De ruststand kan niet hoger zijn dan de einduitslag.');
+  formError(form);
+  const ok = await busy(form.querySelector('[type=submit]'), async () => {
+    must(await sb.rpc('set_odc_voorspelling', { p_wedstrijd: form.dataset.id, p_voor: voor, p_tegen: tegen, p_rust_voor: rv, p_rust_tegen: rt })); return true;
+  });
+  if (ok) { await busy(null, refresh); toast('Voorspelling opgeslagen'); }
+}
+// ODCorito: drie topscorers voor de huidige seizoenshelft. Is de helft al begonnen, dan ligt de keuze na opslaan meteen vast.
+async function saveOdcTop(form) {
+  const top = new FormData(form).getAll('top');
+  if (top.some((k) => !k) || new Set(top).size !== 3) return formError(form, 'Kies drie verschillende topscorers.');
+  formError(form);
+  if (form.dataset.begonnen && !confirm('Deze seizoenshelft is al begonnen: na opslaan liggen je topscorers meteen vast. Doorgaan?')) return;
+  const ok = await busy(form.querySelector('[type=submit]'), async () => { must(await sb.rpc('set_odc_topscorers', { p_top: top.map(idOfKey) })); return true; });
+  if (ok) { await busy(null, refresh); toast('Topscorers opgeslagen'); }
+}
 async function saveSpel(form) {
   const s = state.spel, rows = s.rows;
   if (rows.length > 60) return formError(form, 'Hoogstens 60 regels.');
@@ -2073,6 +2120,12 @@ function onInput(e) {
 async function onChange(e) {
   const el = e.target;
   if (el.dataset.spel && state.spel) return spelChange(el);
+  if (el.form?.dataset.form === 'odc-top' && el.name === 'top') {
+    // ODCorito: een topscorer maar één keer kiezen
+    const sel = [...el.form.querySelectorAll('select[name="top"]')];
+    for (const x of sel) for (const o of x.options) o.disabled = !!o.value && o.value !== x.value && sel.some((y) => y !== x && y.value === o.value);
+    return;
+  }
   if (el.form?.dataset.form === 'result' && (el.name === 'door' || el.name === 'assist') && el.closest('[data-goal]')) {
     // andere scorer of aangever: de wisselbeurtkeuze van die rij opnieuw bepalen; daarna eventueel door naar de 2e helft
     const row = el.closest('[data-goal]'), h = Number(el.closest('.helft').dataset.h), g = readGoal(row);
@@ -2127,6 +2180,8 @@ async function onSubmit(e) {
   if (kind === 'positions') return savePositions(form);
   if (kind === 'result') return saveResult(form);
   if (kind === 'spel') return saveSpel(form);
+  if (kind === 'odc') return saveOdc(form);
+  if (kind === 'odc-top') return saveOdcTop(form);
   if (kind === 'fine') return saveFine(form);
   if (kind === 'finetype') return saveFineType(form);
   if (kind === 'toep-join') return toepJoin(form.naam.value);

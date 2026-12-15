@@ -23,8 +23,8 @@ export const SECTIONS = {
     pages: [['agenda', 'Overzicht'], ['agenda/lijst', 'Agenda'], ['rijschema', 'Rijschema']] },
   team: { title: 'Team', icon: 'people', nav: 'meer', desc: 'Selectie, staf en spelerskaarten',
     pages: [['team', 'Overzicht'], ['selectie', 'Selectie en staf']] },
-  kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes, krat-spin, toepen en darts',
-    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['kratspin', 'Krat-spin'], ['toepen', 'Toepen'], ['darts', 'Darts']] },
+  kantine: { title: 'Kantine', icon: 'beer', nav: 'meer', desc: 'Boetepot, kratjes, krat-spin, toepen, darts en ODCorito',
+    pages: [['kantine', 'Overzicht'], ['boetepot', 'Boetepot'], ['kratjes', 'Kratjes'], ['kratspin', 'Krat-spin'], ['toepen', 'Toepen'], ['darts', 'Darts'], ['odcorito', 'ODCorito']] },
   polls: { title: 'Polls', icon: 'news', nav: 'meer', desc: 'Stemmen over teamzaken',
     pages: [['polls', 'Polls']] },
 };
@@ -617,6 +617,7 @@ function hubKantine(c) {
   const mine = pot.rows.find((r) => r.key === c.meKey), canFine = FINE_ROLES.includes(c.me.role);
   const tp = c.toep.potje;
   const p = [
+    odcBalk(c),
     panel({ href: 'boetepot', title: 'Boetepot', red: true, wide: true, more: 'Stand', body: `
       ${kpis([[euro(pot.totaal), 'In de pot', 'red'], [canFine ? euro(mine?.totaal ?? 0) : '–', canFine ? 'Jij staat op' : 'Jij (trainer)']], 2)}
       <ol class="top3">${pot.rows.filter(known(c)).slice(0, 3).map((r) => `<li>${rk(r.rank)}${av(c, r.key)}<span class="grow ell">${esc(nm(c, r.key))}</span><b class="num">${euro(r.totaal)}</b></li>`).join('')}</ol>` }),
@@ -689,6 +690,125 @@ function pageKratjes(c) {
     <p class="muted small">Wie het minst heeft gehaald is aan de beurt; bij gelijk aantal wie het langst geleden haalde, daarna op naam. Coaches en gastplekken doen niet mee.</p>
     ${c.canEdit ? '<p class="muted small">+ registreert een gehaald kratje (vandaag), − haalt het laatste kratje van die speler weg.</p>' : ''}`;
   return page(c, { sec: 'kantine', active: 'kratjes', title: 'Kratjes', back: 'kantine', body });
+}
+
+// ═════════ ODCORITO (Rob 2026-12-15): voorspelspel op de wedstrijden van ODC; iedereen met een account doet mee ═════════
+// Per wedstrijd: einduitslag en ruststand, tot de aftrap. Per seizoenshelft: drie topscorers; de 2e helft begint bij de
+// eerste wedstrijd tegen een tegenstander die ODC al trof (S.odcHelftStart). Kiezen tot de eerste aftrap van de helft; wie
+// dan nog niets koos, mag later nog (telt vanaf de eerstvolgende aftrap); daarna ligt de keuze vast. Voor de aftrap (of de
+// start van de helft) ziet iedereen alleen de eigen keuzes (database); daarna die van iedereen.
+const odcMijn = (c, w) => w.voorspellingen?.[c.meKey] ?? null;
+const odcAftrap = (w) => (w.tijd ? w.start : null); // aftrap bekend: tijdstip in ms
+// Komende wedstrijden die nog niet begonnen zijn (met of zonder aftraptijd), niet afgelast en zonder uitslag.
+const odcKomend = (c) => c.D.wedstrijden.filter((w) => !w.afgelast && w.status !== 'gespeeld' && (odcAftrap(w) ?? Infinity) > Date.now() && w.datum >= c.today);
+const odcStand = (c) => S.odcoritoStand(c.D, c.lu.team);
+const odcPunten = (c, k, w) => S.odcoritoPunten(w, w.voorspellingen?.[k] ?? null, c.lu.team[w.id]?.periodes, S.odcTopVoor(c.D, k, w));
+function nogTijd(ms) {
+  const m = Math.max(0, Math.floor(ms / 6e4)), d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60);
+  return d ? `nog ${plural(d, 'dag', 'dagen')}${h ? `, ${h} uur` : ''}` : h ? `nog ${h} uur${m % 60 ? `, ${m % 60} min` : ''}` : `nog ${m % 60} min`;
+}
+const odcScore = (v) => `${v.voor}-${v.tegen}`;
+const odcNamen = (c, top) => top.map((k) => esc(k && c.byKey.has(k) ? sn(c, k) : 'onbekend')).join(', ');
+const ODC_HELFT = { 1: '1e seizoenshelft', 2: '2e seizoenshelft' }, ODC_VAST = { 1: 'tot de 2e seizoenshelft', 2: 'tot het einde van het seizoen' };
+// Topscorers van nu: voor welke helft je kiest, je keuze, de start van die helft en of je nog kunt kiezen.
+function odcTopNu(c) {
+  const h = S.odcHelftNu(c.D, Date.now());
+  if (!h) return null;
+  const t = c.D.odcTop?.[c.meKey]?.[h] ?? null, start = S.odcHelftStart(c.D, h), begonnen = start <= Date.now();
+  return { h, t, start, begonnen, kan: !(t && begonnen) };
+}
+// Wat de kantinebalk en de widgets nodig hebben: jouw stand, de volgende wedstrijd en je topscorers.
+function odcStatus(c) {
+  const st = odcStand(c), mij = st.find((r) => r.key === c.meKey) ?? null, tn = odcTopNu(c);
+  const volgende = odcKomend(c).find((w) => odcAftrap(w)) ?? null, vs = volgende && odcMijn(c, volgende);
+  const laatste = S.played(c.D).filter((w) => odcPunten(c, c.meKey, w)).at(-1) ?? null;
+  const wedOpen = !!volgende && !vs, topOpen = !!tn && !tn.t;
+  const krap = (wedOpen && odcAftrap(volgende) - Date.now() < 864e5) || (topOpen && !tn.begonnen && tn.start - Date.now() < 864e5);
+  return { st, mij, tn, volgende, vs, wedOpen, topOpen, open: wedOpen || topOpen, krap, laatste, lp: laatste && odcPunten(c, c.meKey, laatste) };
+}
+// Kantinebalk: jouw plek, jouw punten en wat er nog te doen is.
+function odcBalk(c) {
+  const s = odcStatus(c), w = s.volgende;
+  const derde = s.wedOpen ? ['Invullen', `${teamShort(w.tegenstander)} · ${nogTijd(odcAftrap(w) - Date.now())}`, 'red']
+    : s.topOpen ? ['Kiezen', 'jouw topscorers', 'red']
+      : s.vs ? [odcScore(s.vs), `jouw voorspelling · ${teamShort(w.tegenstander)}`, 'blue']
+        : s.lp ? [`+${s.lp.totaal}`, `tegen ${teamShort(s.laatste.tegenstander)}`] : ['–', 'geen wedstrijd'];
+  return panel({ href: s.open ? 'odcorito' : 'odcorito/stand', title: 'ODCorito', wide: true, red: s.krap,
+    more: s.open ? 'Voorspellen' : 'Stand', body: kpis([[s.mij ? `${s.mij.rank}e` : '–', 'Jouw plek'], [s.mij?.n ?? 0, 'Punten'], derde], 3) });
+}
+const ODC_DELEN = [['', 'Voorspellen'], ['stand', 'Stand'], ['wedstrijden', 'Wedstrijden']];
+function pageOdcorito(c, deel = '') {
+  if (!ODC_DELEN.some(([k]) => k === deel)) return null;
+  let body;
+  if (deel === '') {
+    // vandaag al begonnen en nog geen uitslag: vergrendeld erbij, zodat duidelijk is waar het formulier bleef
+    const bezig = c.D.wedstrijden.filter((w) => !w.afgelast && w.status !== 'gespeeld' && w.datum === c.today && odcAftrap(w) && odcAftrap(w) <= Date.now());
+    const lijst = [...bezig, ...odcKomend(c)];
+    body = `${odcTopKaart(c)}${lijst.length ? lijst.map((w) => odcKaart(c, w)).join('') : empty('Er is geen komende wedstrijd om te voorspellen.', 'target')}
+      <p class="muted small">De uitslag en de ruststand voorspel je per wedstrijd, tot de aftrap. Je drie topscorers kies je per seizoenshelft; de 2e helft begint bij de eerste wedstrijd tegen een tegenstander die we dit seizoen al troffen.
+        Tot de aftrap (of de start van de helft) ziet niemand jouw keuzes; daarna zie je bij Wedstrijden die van iedereen.</p>`;
+  } else if (deel === 'stand') {
+    const st = odcStand(c);
+    body = `${st.length ? tbl([['#', 'n'], ['Deelnemer', 'wide'], ['Punten', 'n'], ['Exact', 'n']],
+      st.filter(known(c)).map((r) => ({ hl: r.key === c.meKey, cells: [[r.rank, 'n'], [who(c, r.key), 'wide'], [r.n, 'n b'], [r.perfect, 'n']] }))) : empty('Nog niemand doet mee.', 'target')}
+      <p class="muted small">Exact = aantal keer de einduitslag precies goed. Einduitslag: exact 20, juiste winnaar 10, juist gelijkspel 12. Ruststand: exact 10, juiste winnaar 5, juist gelijkspel 6.
+        Topscorers (drie per seizoenshelft): elk doelpunt van een gekozen speler telt, naar de linie in die wisselbeurt: aanvaller 4, middenvelder 7, verdediger 12, keeper 16. Een afgelaste wedstrijd telt niet mee.</p>`;
+  } else {
+    const ws = c.D.wedstrijden.filter((w) => !w.afgelast && (w.status === 'gespeeld' || (odcAftrap(w) && odcAftrap(w) <= Date.now()))).reverse();
+    body = ws.length ? ws.map((w) => odcUitslag(c, w)).join('') : empty('Na de aftrap van de eerste wedstrijd zie je hier wat iedereen voorspelde.', 'target');
+  }
+  return page(c, { sec: 'kantine', active: 'odcorito', title: 'ODCorito', back: 'kantine', body: `${tabs('odcorito', deel, ODC_DELEN)}${body}` });
+}
+// Drie keuzelijsten; een speler maar één keer: wie in een andere lijst gekozen is, staat hier uit (app.js houdt dat bij).
+const odcTopLijsten = (c, pre) => `<div class="odc-top">${[0, 1, 2].map((i) => `<label>Topscorer ${i + 1} <select name="top"><option value="">Kies…</option>
+  ${players(c).map((m) => `<option value="${esc(m.username)}"${pre[i] === m.username ? ' selected' : pre.includes(m.username) ? ' disabled' : ''}>${esc(fullName(m))}</option>`).join('')}</select></label>`).join('')}</div>`;
+// Jouw topscorers voor de huidige seizoenshelft: kiezen of wijzigen zolang het kan, anders vast.
+function odcTopKaart(c) {
+  const tn = odcTopNu(c);
+  if (!tn) return '';
+  const { h, t, start, begonnen } = tn;
+  const kop = `<div class="between"><b>Jouw topscorers · ${ODC_HELFT[h]}</b>${t ? badge('blue', 'Gekozen') : badge('red', 'Nog niet gekozen')}</div>`;
+  if (!tn.kan) {
+    const laat = Date.parse(t.wanneer) > start ? ` Gekozen op ${esc(new Date(t.wanneer).toLocaleDateString('nl-NL', { weekday: 'short', day: 'numeric', month: 'short' }))}: telt vanaf de eerste aftrap daarna.` : '';
+    return `<div class="card">${kop}<p class="m0">${odcNamen(c, t.top)}</p><p class="muted small m0">Liggen vast ${ODC_VAST[h]}.${laat}</p></div>`;
+  }
+  const vorige = !t && h === 2 ? c.D.odcTop?.[c.meKey]?.[1] : null, pre = (t ?? vorige)?.top ?? [];
+  const uitleg = begonnen ? `Deze helft is al begonnen: je keuze telt vanaf de eerstvolgende aftrap en ligt daarna meteen vast ${ODC_VAST[h]}.`
+    : `<span class="${start - Date.now() < 864e5 ? 'red' : ''}">Kan tot de eerste aftrap van deze helft: ${nogTijd(start - Date.now())}.</span> Daarna ligt je keuze vast ${ODC_VAST[h]}.`;
+  return `<form class="card odc-form" data-form="odc-top"${begonnen ? ' data-begonnen="1"' : ''} novalidate>${kop}
+    ${vorige ? '<p class="muted small m0">Ingevuld met je keuze uit de 1e seizoenshelft; sla op om die te houden, of kies opnieuw.</p>' : ''}
+    ${odcTopLijsten(c, pre)}<p class="small m0 muted">${uitleg}</p>
+    <p class="error" data-error hidden></p>
+    <div class="btn-row start"><button class="btn primary sm" type="submit">${t ? 'Wijzigen' : 'Opslaan'}</button></div></form>`;
+}
+// Eén komende wedstrijd: het formulier (tot de aftrap) of een melding.
+function odcKaart(c, w) {
+  const v = odcMijn(c, w), a = odcAftrap(w), tegen = esc(teamShort(w.tegenstander));
+  const kop = `<div class="between"><div><b>${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${tegen}</b><div class="muted small">${esc(dLong(w.datum))}${w.tijd ? `, aftrap ${esc(w.tijd)}` : ''}</div></div>
+    ${v ? badge('blue', 'Voorspeld') : a ? badge('red', 'Nog niet voorspeld') : ''}</div>`;
+  if (!a) return `<div class="card">${kop}<p class="muted small m0">Voorspellen kan zodra de aftraptijd bekend is.</p></div>`;
+  if (a <= Date.now()) return `<div class="card">${kop}<p class="muted small m0">De aftrap is geweest: voorspellen kan niet meer. Bij <a href="#/odcorito/wedstrijden">Wedstrijden</a> zie je nu wat iedereen voorspelde.</p></div>`;
+  const num = (name, val) => `<input type="number" name="${name}" inputmode="numeric" min="0" max="30" value="${val ?? ''}" aria-label="${name.includes('rust') ? 'Ruststand' : 'Einduitslag'} ${name.endsWith('voor') ? 'ODC' : tegen}">`;
+  return `<form class="card odc-form" data-form="odc" data-id="${esc(w.id)}" novalidate>${kop}
+    <div class="odc-rij"><span>Einduitslag</span><span class="odc-score">ODC ${num('voor', v?.voor)} – ${num('tegen', v?.tegen)} ${tegen}</span></div>
+    <div class="odc-rij"><span>Ruststand</span><span class="odc-score">ODC ${num('rust_voor', v?.rustVoor)} – ${num('rust_tegen', v?.rustTegen)} ${tegen}</span></div>
+    <p class="small m0"><span class="${a - Date.now() < 864e5 ? 'red' : 'muted'}">Kan tot de aftrap: ${nogTijd(a - Date.now())}.</span></p>
+    <p class="error" data-error hidden></p>
+    <div class="btn-row start"><button class="btn primary sm" type="submit">${v ? 'Wijzigen' : 'Opslaan'}</button>
+      ${v ? `<button type="button" class="btn ghost sm" data-action="odc-clear" data-id="${esc(w.id)}">Verwijderen</button>` : ''}</div></form>`;
+}
+// Na de aftrap: wat iedereen voorspelde en welke topscorers telden, en na de uitslag de punten.
+function odcUitslag(c, w) {
+  const gespeeld = w.status === 'gespeeld', per = c.lu.team[w.id]?.periodes, tegen = esc(teamShort(w.tegenstander)), h2 = S.odcHelftStart(c.D, 2);
+  const keys = new Set([...Object.keys(w.voorspellingen ?? {}), ...Object.keys(c.D.odcTop ?? {}).filter((k) => S.odcTopVoor(c.D, k, w, h2))]);
+  const rows = [...keys].filter((k) => c.byKey.has(k)).map((k) => { const v = w.voorspellingen?.[k] ?? null, top = S.odcTopVoor(c.D, k, w, h2); return { k, v, top, p: S.odcoritoPunten(w, v, per, top) }; })
+    .sort((a, b) => (b.p?.totaal ?? 0) - (a.p?.totaal ?? 0) || nm(c, a.k).localeCompare(nm(c, b.k)));
+  return `<div class="card"><div class="between"><div><b>${w.odcThuis ? 'Thuis' : 'Uit'} tegen ${tegen}</b><div class="muted small">${esc(dShort(w.datum))} · ${ODC_HELFT[S.odcHelftVan(c.D, w, h2)]}</div></div>
+      <b class="num">${gespeeld ? `ODC ${w.voor}-${w.tegen}${w.rust ? ` <span class="muted small">(rust ${w.rust.voor}-${w.rust.tegen})</span>` : ''}` : '<span class="muted small">nog geen uitslag</span>'}</b></div>
+    ${gespeeld && !w.rust ? '<p class="muted small m0">De ruststand is niet bekend; dat onderdeel geeft 0 punten.</p>' : ''}
+    ${rows.length ? `<div class="list flat odc-lijst">${rows.map(({ k, v, top, p }) => `<div class="row static${k === c.meKey ? ' hl' : ''}">${av(c, k)}<span class="grow"><span class="name">${esc(sn(c, k))}</span>
+        <span class="muted small">${v ? `${odcScore(v)} (rust ${v.rustVoor}-${v.rustTegen})` : 'geen uitslag voorspeld'} · ${top ? odcNamen(c, top) : 'geen topscorers'}</span>${p ? `<span class="muted small">uitslag ${p.eind} · rust ${p.rust} · topscorers ${p.top}</span>` : ''}</span>
+        ${p ? `<b class="num">${p.totaal}</b>` : ''}</div>`).join('')}</div>` : '<p class="muted small m0">Niemand deed mee aan deze wedstrijd.</p>'}</div>`;
 }
 
 // ═════════ KRAT-SPIN ═════════
@@ -1081,6 +1201,25 @@ export const WIDGETS = {
       if (st.winnaar != null) return mini('Darts', 'Klaar', `${esc(st.spelers[st.winnaar].naam)} wint`);
       const s = st.spelers[st.aan];
       return mini('Darts', `<span class="num">${s.rest}</span>`, `${esc(s.naam)} gooit`); } },
+  // ODCorito (Rob 2026-12-15): de stand, en jouw eigen voorspelling (wat het hele team voorspelde staat na de aftrap op de pagina).
+  odcorito_stand: { title: 'ODCorito stand', hub: 'kantine', href: 'odcorito/stand', sizes: ['hoog', 'klein'], desc: 'Het klassement; jouw plek gemarkeerd',
+    render: (c, size) => { const st = odcStand(c).filter(known(c)), mij = st.find((r) => r.key === c.meKey); if (!st.length) return null;
+      if (size === 'klein') return mini('ODCorito', mij ? `${mij.rank}e` : '–', mij ? plural(mij.n, 'punt', 'punten') : 'doe mee');
+      return `${listRows(st.slice(0, 6).map((r) => `<li class="${r.key === c.meKey ? 'hl' : ''}">${rk(r.rank)}<span class="grow ell">${esc(sn(c, r.key))}</span><b class="num">${r.n}</b></li>`))}
+        ${mij && mij.rank > 6 ? `<p class="m0 small"><b>Jij: ${mij.rank}e, ${plural(mij.n, 'punt', 'punten')}</b></p>` : ''}`; } },
+  odcorito_voorspelling: { title: 'ODCorito voorspelling', hub: 'kantine', href: 'odcorito', sizes: ['hoog', 'klein'], desc: 'Jouw voorspelling voor de volgende wedstrijd en je topscorers',
+    render: (c, size) => { const s = odcStatus(c), w = s.volgende;
+      if (size === 'klein') return s.wedOpen ? mini('ODCorito', '<span class="red">Invullen</span>', esc(nogTijd(odcAftrap(w) - Date.now())))
+        : s.topOpen ? mini('ODCorito', '<span class="red">Kiezen</span>', 'jouw topscorers')
+          : s.vs ? mini('Voorspelling', `<span class="num">${odcScore(s.vs)}</span>`, `tegen ${esc(teamShort(w.tegenstander))}`)
+            : s.lp ? mini('ODCorito', `<span class="num">+${s.lp.totaal}</span>`, `tegen ${esc(teamShort(s.laatste.tegenstander))}`) : null;
+      const top = s.tn ? (s.tn.t ? `<p class="m0 small">Topscorers: ${odcNamen(c, s.tn.t.top)}</p>` : '<p class="m0 small"><b class="red">Topscorers nog niet gekozen</b></p>') : '';
+      if (w) return `<p class="m0 small"><b>Tegen ${esc(teamShort(w.tegenstander))}</b></p><p class="m0 small muted">${esc(dShort(w.datum))}, aftrap ${esc(w.tijd)}</p>
+        ${s.vs ? `<p class="m0">Uitslag <b class="num">${odcScore(s.vs)}</b> · rust <b class="num">${s.vs.rustVoor}-${s.vs.rustTegen}</b></p>`
+          : `<p class="m0"><b class="red">Nog niet voorspeld</b></p><p class="m0 small muted">Kan tot de aftrap: ${esc(nogTijd(odcAftrap(w) - Date.now()))}</p>`}${top}`;
+      if (s.lp) return `<p class="m0 small muted">Laatste wedstrijd tegen ${esc(teamShort(s.laatste.tegenstander))}</p><p class="m0"><b class="num">+${s.lp.totaal}</b> punten</p>
+        <p class="m0 small muted">Uitslag ${s.lp.eind} · rust ${s.lp.rust} · topscorers ${s.lp.top}</p>${top}`;
+      return top || null; } },
   polls: { title: 'Polls', hub: 'polls', sizes: ['hoog', 'klein'], desc: 'Open polls en of jij al stemde',
     render: (c, size) => { const op = openPolls(c);
       if (size === 'klein') return mini('Polls', op.length, op.length === 1 ? 'open poll' : 'open polls');
@@ -1181,6 +1320,7 @@ export function sectionRoute(c, r) {
     case 'kratspin': return one(pageKratspin(c));
     case 'toepen': return one(pageToepen(c, b ?? ''));
     case 'darts': return one(pageDarts(c));
+    case 'odcorito': return one(pageOdcorito(c, b ?? ''));
     case 'nieuws': return { redirect: '#/polls' }; // oude links en bladwijzers
     case 'polls': return one(pagePolls(c));
     case 'meldingen': return { html: pageMeldingen(c), nav: 'meer' };
@@ -1188,7 +1328,7 @@ export function sectionRoute(c, r) {
   }
 }
 const NAV_OF = { wedstrijd: 'wedstrijden', opstelling: 'wedstrijden', competitie: 'statistieken', topscorers: 'statistieken', assists: 'statistieken', kaarten: 'statistieken', motm: 'statistieken', seizoen: 'statistieken',
-  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', kratspin: 'kantine', toepen: 'kantine' };
+  activiteit: 'agenda', rijschema: 'agenda', selectie: 'team', speler: 'team', boetepot: 'kantine', kratjes: 'kantine', kratspin: 'kantine', toepen: 'kantine', odcorito: 'kantine' };
 const navSec = (a) => NAV_OF[a] ?? a;
 
 // ═════════ OPSTELLING (eigen opstelling: iedereen; wedstrijdkaart: coaches maken hem definitief) ═════════

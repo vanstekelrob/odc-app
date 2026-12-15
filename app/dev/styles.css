@@ -551,6 +551,17 @@ a.pinned .small { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orien
 .spel-knop { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .spel-row.mist { border-left: 3px solid var(--red); padding-left: 10px; }
 .mist-txt { color: var(--red); font-weight: 600; }
+
+/* ── ODCorito (Rob 2026-12-15) ── */
+.odc-form { display: grid; gap: 10px; }
+.odc-rij { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.odc-rij > span:first-child { font-weight: 700; font-size: .875rem; }
+.odc-score { display: inline-flex; align-items: center; gap: 6px; font-size: .875rem; }
+.odc-score input { width: 56px; text-align: center; }
+.odc-top { display: grid; gap: 8px; }
+.list .row.hl { background: var(--blue-soft); }
+.odc-lijst .grow { display: grid; }
+@media (min-width: 700px) { .odc-top { grid-template-columns: repeat(3, 1fr); } }
 @media (min-width: 700px) {
   dialog#sheet:has(.helften) { max-width: 920px; }
   .helften { grid-template-columns: 1fr 1fr; column-gap: 24px; }

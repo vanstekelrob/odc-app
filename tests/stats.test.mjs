@@ -191,3 +191,71 @@ console.log('stats.test ruststand en linies (dev): alles goed');
   assert.deepEqual(SD.spelActies({ ...w, spel: { acties: eigen } }, P), eigen, 'opgeslagen lijst gaat voor');
 }
 console.log('stats.test spelActies (dev): alles goed');
+
+// ── Dev-versie: ODCorito-punten en klassement (Rob 2026-12-15) ──
+{
+  const E = SD.ODC_EIND, R = SD.ODC_RUST, u = (voor, tegen) => ({ voor, tegen });
+  assert.equal(SD.uitkomstPunten(u(2, 1), u(2, 1), E), 20, 'exact 2-1');
+  assert.equal(SD.uitkomstPunten(u(3, 0), u(2, 1), E), 10, '3-0 bij 2-1: juiste winnaar');
+  assert.equal(SD.uitkomstPunten(u(1, 1), u(0, 0), E), 12, '1-1 bij 0-0: juist gelijkspel');
+  assert.equal(SD.uitkomstPunten(u(0, 2), u(1, 3), E), 10, 'verlies goed voorspeld');
+  assert.equal(SD.uitkomstPunten(u(1, 1), u(2, 1), E), 0, 'gelijk voorspeld, winst');
+  assert.equal(SD.uitkomstPunten(u(2, 1), u(1, 2), E), 0, 'fout');
+  assert.equal(SD.uitkomstPunten(u(1, 0), null, R), 0, 'ruststand onbekend');
+  assert.equal(SD.uitkomstPunten(u(1, 0), u(1, 0), R), 10, 'ruststand exact');
+  assert.equal(SD.uitkomstPunten(u(0, 0), u(1, 1), R), 6, 'ruststand gelijk');
+  assert.equal(SD.uitkomstPunten(u(2, 0), u(1, 0), R), 5, 'ruststand winnaar');
+
+  // a: Begin Aanval, Wissel 1 Verdediging (staf koos per doelpunt de wisselbeurt); b: Keeper; c stond niet in de opstelling
+  const P = [{ K: 'b', SP: 'a' }, { K: 'b', CVL: 'a' }, null, null];
+  const W = (x) => ({ id: 'w', status: 'gespeeld', voor: 5, tegen: 1, tegenH1: 0, rust: { voor: 2, tegen: 0 }, kaarten: [], goals: [
+    { door: 'a', helft: 1, periode: 0 }, { door: 'a', helft: 1, periode: 1 }, { door: 'a', helft: 2 }, { door: 'c', helft: 2 }, { door: 'eigen', helft: 2 }], ...x });
+  assert.equal(SD.topPunten(W(), P, ['a', 'x', 'y']), 4 + 12 + 12, 'één speler, doelpunten in twee linies (4 + 12), geen maximum');
+  assert.equal(SD.topPunten(W(), P, ['c', 'x', 'y']), 0, 'linie onbekend: 0');
+  assert.equal(SD.topPunten(W({ goals: [{ door: 'b', helft: 1 }] }), P, ['b', 'x', 'y']), 16, 'keeper');
+  assert.equal(SD.topPunten(W(), null, ['a', 'x', 'y']), 0, 'geen opstelling: linie onbekend');
+  assert.equal(SD.topPunten(W({ spel: { acties: [{ soort: 'doelpunt', speler: 'c', linie: 'M' }] } }), P, ['c', 'a', 'y']), 7, 'correctie van de staf gaat voor');
+  const vs = { voor: 5, tegen: 1, rustVoor: 2, rustTegen: 0 }, top = ['a', 'b', 'c'];
+  assert.deepEqual(SD.odcoritoPunten(W(), vs, P, top), { eind: 20, rust: 10, top: 28, totaal: 58 });
+  assert.deepEqual(SD.odcoritoPunten(W({ rust: null }), vs, P, top), { eind: 20, rust: 0, top: 28, totaal: 48 }, 'geen ruststand: dat onderdeel 0');
+  assert.deepEqual(SD.odcoritoPunten(W(), null, P, top), { eind: 0, rust: 0, top: 28, totaal: 28 }, 'alleen topscorers gekozen');
+  assert.deepEqual(SD.odcoritoPunten(W(), vs, P, null), { eind: 20, rust: 10, top: 0, totaal: 30 }, 'geen topscorers gekozen');
+  assert.equal(SD.odcoritoPunten(W({ afgelast: true }), vs, P, top), null, 'afgelast telt niet');
+  assert.equal(SD.odcoritoPunten(W({ status: 'gepland' }), vs, P, top), null, 'nog niet gespeeld');
+  assert.equal(SD.odcoritoPunten(W(), null, P, null), null, 'niet meegedaan');
+
+  // Seizoenshelften: helft 2 begint bij de eerste wedstrijd tegen een tegenstander die al op het programma stond (hoofdletters
+  // tellen niet, afgelast telt niet); een ingehaalde wedstrijd na dat moment hoort bij helft 2.
+  const M = (id, datum, tijd, tegenstander, x) => ({ id, datum, tijd, tegenstander, status: 'gepland', goals: [], ...x });
+  const prog = [M('r1', '2027-09-04', '14:30', 'Team P'), M('r2', '2027-09-11', '14:30', 'Team Q', { afgelast: true }), M('r3', '2027-09-18', null, 'Team R'),
+    M('r4', '2027-09-25', '14:30', 'team p'), M('r5', '2027-10-02', '14:30', 'Team Q'), M('r6', '2027-10-09', '14:30', 'Team R')];
+  const Dp = { wedstrijden: prog };
+  assert.equal(SD.odcHelftStart(Dp, 1), SD.odcStart(prog[0]), 'helft 1: eerste wedstrijd');
+  assert.equal(SD.odcHelftStart(Dp, 2), SD.odcStart(prog[3]), 'helft 2: eerste terugwedstrijd (r2 is afgelast, dus r5 telt niet als terugwedstrijd)');
+  assert.deepEqual(prog.map((w) => SD.odcHelftVan(Dp, w)), [1, 1, 1, 2, 2, 2]);
+  assert.equal(SD.odcHelftStart({ wedstrijden: prog.slice(0, 3) }, 2), null, 'nog geen terugwedstrijd op het programma');
+  assert.equal(SD.odcStart(prog[2]), new Date('2027-09-18T00:00').getTime(), 'zonder aftraptijd: middernacht');
+  assert.equal(SD.odcHelftNu(Dp, new Date('2027-09-01T12:00').getTime()), 1);
+  assert.equal(SD.odcHelftNu(Dp, new Date('2027-09-18T12:00').getTime()), 2, 'na de laatste wedstrijd van helft 1: kiezen voor helft 2');
+  assert.equal(SD.odcHelftNu(Dp, new Date('2027-10-10T12:00').getTime()), null, 'seizoen voorbij');
+  const Dt = { wedstrijden: prog, odcTop: { jan: { 1: { top: ['a'], wanneer: '2027-09-01T10:00:00Z' }, 2: { top: ['b'], wanneer: '2027-09-20T10:00:00Z' } },
+    laat: { 1: { top: ['c'], wanneer: '2027-09-10T10:00:00Z' } } } };
+  assert.deepEqual(SD.odcTopVoor(Dt, 'jan', prog[0]), ['a']);
+  assert.deepEqual(SD.odcTopVoor(Dt, 'jan', prog[4]), ['b'], 'helft 2: de nieuwe keuze');
+  assert.equal(SD.odcTopVoor(Dt, 'laat', prog[0]), null, 'te laat gekozen: telt niet voor een eerdere wedstrijd');
+  assert.deepEqual(SD.odcTopVoor(Dt, 'laat', prog[2]), ['c'], 'telt vanaf de eerstvolgende aftrap');
+  assert.equal(SD.odcTopVoor(Dt, 'laat', prog[3]), null, 'geen keuze voor helft 2');
+  assert.equal(SD.odcTopVoor(Dt, 'piet', prog[0]), null);
+
+  // Klassement: wedstrijd 1 (helft 1) gespeeld; jan voorspelde exact en koos a (2 doelpunten: 4 + 12); piet en kees alleen een uitslag
+  const g1 = W({ id: 'w1', datum: '2027-09-04', tijd: '14:30', tegenstander: 'Team P', voorspellingen: { jan: vs, piet: { ...vs, voor: 3, tegen: 0 }, kees: { ...vs, voor: 3, tegen: 0 } } });
+  const D = { wedstrijden: [
+    g1,
+    W({ id: 'w2', datum: '2027-09-11', tijd: '14:30', tegenstander: 'Team Q', afgelast: true, voorspellingen: { jan: vs, anna: vs } }),
+    M('w3', '2027-09-18', '14:30', 'Team R', { voorspellingen: { bob: vs } }),
+  ], odcTop: { jan: { 1: { top: ['a', 'x', 'y'], wanneer: '2027-09-01T10:00:00Z' } }, lot: { 1: { top: ['a', 'x', 'y'], wanneer: '2027-09-05T10:00:00Z' } } } };
+  const st = SD.odcoritoStand(D, { w1: { periodes: P } });
+  assert.deepEqual(st.map((r) => [r.key, r.n, r.rank, r.perfect]), [['jan', 58, 1, 1], ['piet', 20, 2, 0], ['kees', 20, 2, 0], ['lot', 0, 4, 0], ['bob', 0, 4, 0]],
+    'gelijke punten zelfde plek; lot koos a pas na wedstrijd 1 (telt niet); afgelast telt niet (anna niet in het klassement); bob voorspelde alleen een komende wedstrijd');
+}
+console.log('stats.test ODCorito (dev): alles goed');
