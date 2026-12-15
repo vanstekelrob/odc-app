@@ -142,7 +142,37 @@ async function boot() {
     state.navHint = dir ? { dir, t: Date.now() } : null;
   }, true);
   FX.sheetSwipe(sheet);
+  tabSwipe();
   await start();
+}
+
+// Links/rechts vegen wisselt tussen de hoofdtabs (Home … Meer), zoals Instagram.
+// Niet bij: open venster, invoer, horizontaal scrollbare delen, kaartjes/lijsten die zelf slepen, of een pagina met terugknop.
+function tabSwipe() {
+  let s = null;
+  const blocked = (el) => {
+    for (let n = el; n && n !== document.body; n = n.parentElement) {
+      if (n.matches?.('input, textarea, select, video, [data-lu], .tabs, .subnav, dialog')) return true;
+      if (n.scrollWidth > n.clientWidth + 2 && ['auto', 'scroll'].includes(getComputedStyle(n).overflowX)) return true;
+    }
+    return false;
+  };
+  document.addEventListener('touchstart', (e) => {
+    s = e.touches.length === 1 && !sheet.open && !blocked(e.target) ? { x: e.touches[0].clientX, y: e.touches[0].clientY, t: Date.now() } : null;
+  }, { passive: true });
+  document.addEventListener('touchcancel', () => { s = null; }, { passive: true });
+  document.addEventListener('touchend', (e) => {
+    if (!s) return;
+    const t = e.changedTouches[0], dx = t.clientX - s.x, dy = t.clientY - s.y, ms = Date.now() - s.t; s = null;
+    if (Math.abs(dx) < 60 || Math.abs(dx) < Math.abs(dy) * 1.5 || ms > 600) return;
+    if (document.querySelector('main .back')) return; // diepere pagina: geen tabwissel
+    const cur = document.querySelector('.nav [aria-current]')?.getAttribute('href');
+    const i = NAV.findIndex(([, href]) => href === cur);
+    const next = NAV[i + (dx < 0 ? 1 : -1)];
+    if (i < 0 || !next) return;
+    state.navHint = { dir: 'swap', t: Date.now() };
+    location.hash = next[1];
+  }, { passive: true });
 }
 
 // Na Google: ?code=… of een fout (in query of hash) uit de adresbalk halen, zodat de router #/… houdt.
